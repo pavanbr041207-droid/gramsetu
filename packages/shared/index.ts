@@ -1,0 +1,40 @@
+export const CATEGORIES = [
+  'WATER_SUPPLY',
+  'DRAINAGE_SEWAGE',
+  'ROADS',
+  'STREET_LIGHTING',
+  'WASTE_MANAGEMENT',
+  'PUBLIC_HEALTH_SANITATION',
+  'PUBLIC_ASSETS',
+  'OTHER',
+] as const;
+
+export const STATUSES = [
+  'SUBMITTED',
+  'ACKNOWLEDGED',
+  'ASSIGNED',
+  'IN_PROGRESS',
+  'WAITING_FOR_CITIZEN',
+  'RESOLVED',
+  'CLOSED',
+  'REOPENED',
+] as const;
+
+export const ROLES = [
+  'CITIZEN',
+  'EMPLOYEE',
+  'SUPERVISOR',
+  'PANCHAYAT_ADMIN',
+  'SYSTEM_ADMIN',
+] as const;
+
+export const SLA_HOURS_DEFAULT: Record<string, number> = {
+  WATER_SUPPLY: 12,
+  DRAINAGE_SEWAGE: 24,
+  PUBLIC_HEALTH_SANITATION: 24,
+  WASTE_MANAGEMENT: 24,
+  STREET_LIGHTING: 48,
+  ROADS: 72,
+  PUBLIC_ASSETS: 96,
+  OTHER: 48,
+};

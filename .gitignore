@@ -1,0 +1,12 @@
+__pycache__/
+*.pyc
+.venv/
+venv/
+node_modules/
+.next/
+.env
+*.db
+gramsetu.db
+media_uploads/
+private_audio/
+.pytest_cache/
