@@ -16,7 +16,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.core.config import settings
-from app.models.entities import Village, Ward, ComplaintCategory
+from app.models.entities import Village, Ward, ComplaintCategory, Department, RoutingRule
+from app.services.profanity import load_blocked_words, rewrite_abusive
 from app.providers.ai import get_llm
 
 
@@ -55,6 +56,7 @@ class Understood:
     ward_name: Optional[str] = None
     landmark: Optional[str] = None
     urgency: str = "normal"
+    language: Optional[str] = None
     confidence: float = 0.0
     follow_up_question: Optional[str] = None
     multiple_issues: List[str] = field(default_factory=list)
@@ -162,6 +164,14 @@ async def load_context(db: AsyncSession, gram_panchayat_id: Optional[str] = None
     return cats, villages
 
 
+async def department_map(db: AsyncSession) -> Dict[str, Dict[str, str]]:
+    """category code -> department that the administrator's routing rule sends it to (name + what it handles)."""
+    rows = (await db.execute(select(RoutingRule.category, Department.name, Department.responsibilities, Department.description)
+                             .join(Department, Department.id == RoutingRule.department_id)
+                             .where(RoutingRule.is_active == True, Department.is_active == True))).all()
+    return {c: {"department": n, "responsibilities": (r or d or "")} for c, n, r, d in rows}
+
+
 def resolve_village(candidate: Optional[str], villages: List[Village], transcript_tokens: List[str],
                     require_in_transcript: bool = True) -> Optional[Village]:
     """Match against configured villages (any script/alias). Never guesses; never picks a default."""
@@ -190,6 +200,9 @@ RULES:
 - multiple_issues: if several separate problems are reported, list each in short form (cleaned_description covers the main one).
 - If the citizen corrects earlier details, apply the correction using previous_data.
 - follow_up_question: only if something important is genuinely missing (e.g. is it continuous or only in rain?), written in the citizen's language, one short question. Never ask for something already given.
+- Each category lists the department that handles it (handled_by) and what that department is responsible for. Choose the category whose department would actually fix the problem described, using its responsibilities, not just matching words.
+- Never repeat abusive words, slurs or insults in cleaned_description or description_en; keep only the factual complaint.
+- Never ask the citizen to pick a category or department. If you cannot tell, set category to null.
 - confidence: 0..1 for how sure you are that category and description match what was said.
 JSON keys: language, intent, category, original_transcript, cleaned_description, description_en, village, ward, landmark, urgency(low|normal|high|critical), missing_fields[], needs_clarification, follow_up_question, multiple_issues[], contradictions, confidence."""
 
@@ -197,7 +210,7 @@ JSON keys: language, intent, category, original_transcript, cleaned_description,
 def _extract_json(raw: str) -> Optional[dict]:
     if not raw:
         return None
-    raw = raw.strip()
+    raw = re.sub(r"<think>.*?</think>", "", raw, flags=re.S).strip()
     raw = re.sub(r"^```(?:json)?|```$", "", raw, flags=re.MULTILINE).strip()
     start, end = raw.find("{"), raw.rfind("}")
     if start == -1 or end == -1:
@@ -222,6 +235,8 @@ async def understand(
     full_text = " ".join(x for x in [previous.get("original_transcript"), transcript] if x)
     ttoks = tokens(full_text)
 
+    dept_info = await department_map(db)
+    blocked = await load_blocked_words(db)
     llm = get_llm()
     parsed: Optional[ComplaintUnderstanding] = None
     if llm.available:
@@ -230,7 +245,9 @@ async def understand(
             "selected_language": language,
             "previous_data": {k: previous.get(k) for k in ("category", "cleaned_description", "village_name", "ward_name", "landmark") if previous.get(k)},
             "is_correction": is_correction,
-            "categories": [{"code": c.code, "meaning": c.description or c.name_en} for c in cats],
+            "categories": [{"code": c.code, "meaning": c.description or c.name_en,
+                            "handled_by": dept_info.get(c.code, {}).get("department"),
+                            "department_responsibilities": dept_info.get(c.code, {}).get("responsibilities")} for c in cats],
             "villages": [v.name for v in villages],
         }
         for _attempt in range(2):
@@ -273,6 +290,7 @@ async def understand(
 
     if parsed:
         u.intent = parsed.intent
+        u.language = parsed.language if parsed.language in ("kn", "hi", "en") else None
         u.urgency = parsed.urgency
         u.confidence = parsed.confidence
         u.contradictions = parsed.contradictions
@@ -306,6 +324,15 @@ async def understand(
         u.cleaned_description = f"{previous['cleaned_description']} {u.cleaned_description or ''}".strip()
     if u.cleaned_description is None:
         u.cleaned_description = previous.get("cleaned_description")
+    # abusive words never reach the spoken read-back or the stored description (original transcript/audio stay untouched)
+    # S-06: the AI rewrites only the abusive part and keeps the meaning; word removal is the safe fallback
+    rw_lang = u.language or (language if language in ("kn", "hi", "en") else "en")
+    rw = await rewrite_abusive(u.cleaned_description, blocked, rw_lang, llm)
+    u.cleaned_description = rw.text
+    if rw.method != "none":
+        u.notes.append("abuse_rewritten_by_ai" if rw.method == "ai_rewrite" else "abuse_words_removed")
+    rw_en = await rewrite_abusive(u.description_en, blocked, "en", llm)
+    u.description_en = rw_en.text
     if u.confidence < settings.LLM_MIN_CONFIDENCE:
         u.degraded = True
     return u

@@ -2,7 +2,7 @@
 
 Generated from the running application's OpenAPI schema (79 operations). Interactive docs are at `/docs` in development and disabled in production.
 
-**Auth column:** `public` = no login; `session` = needs the conversation `session_token` in the body/form; `official` = `Authorization: Bearer <token>` from `/auth/login` (role rules are listed in docs/SECURITY.md).
+**Auth column:** `public` = no login; `session` = needs the conversation `session_token` in the body/form; `official` = `Authorization: Bearer <token>` from `/auth/login` (role rules are listed in SECURITY.md).
 
 Base path: `/api/v1`.
 

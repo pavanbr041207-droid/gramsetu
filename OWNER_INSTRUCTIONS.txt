@@ -1,0 +1,154 @@
+GRAMSETU - THE OWNER'S STANDING INSTRUCTIONS
+=============================================
+Compiled for Pavan (project owner). Quotation marks mean the owner's exact words, copied as typed (spelling kept).
+Lines starting "HOW IT IS APPLIED" are the assistant's working rule for that instruction. Lines starting "(reading)" are the
+assistant's interpretation, marked so that it can be corrected. Long written specifications are stored word for word in
+docs/prompts/ and are not repeated here.
+
+Read this file first in every session. Update it only when the owner gives a new or changed instruction.
+
+
+A. HOW TO COMMUNICATE AND DELIVER
+---------------------------------
+A1. Style
+  OWNER'S WORDS: most messages start with "/caveman" (for example "/caveman CONTINUE").
+  HOW IT IS APPLIED: short, direct replies; no long preambles; still complete and accurate.
+
+A2. Commands
+  OWNER'S WORDS: "1×1 commands directly copy paste"
+  OWNER'S WORDS: "Are there terminal commands to run this"
+  HOW IT IS APPLIED: every command in its own code block, ready to paste, one after another, with the exact folder. The owner
+  works on a MacBook and in the VS Code terminal (observed from the terminal prompts), so commands are macOS commands.
+
+A3. Testing saves tokens
+  OWNER'S WORDS: "like you are wasting most of the tokens on testing if manual testing from my side is required, I will do testing, you give the commands, I will run it on the VS Code terminal and get you the output so that tokens should be saved"
+  HOW IT IS APPLIED: do not spend long on testing in the build environment; give the owner short manual checklists and terminal
+  commands; the owner pastes the output back. (Superseded in part by A7: tests are run only after the owner approves the exact command.)
+
+A4. Deliver after each finished part
+  OWNER'S WORDS: "after completion of one part, like yes 00 one is completed, yes 005 should be completed after that you get me the zip files so that I could make the testings"
+  HOW IT IS APPLIED: finish one session completely (code, tests, records), then deliver the files for the owner to test.
+
+A5. One zip file
+  OWNER'S WORDS: "What you should follow and what you should make the changes whenever you create a file and patches are playing and patches working working on a single zip file."
+  (reading) Keep ONE zip file for the project. Every new file and every change goes into that same zip; do not hand out
+  separate patch zips and extra bundles.
+  HOW IT IS APPLIED: from now on each delivery is a single file named GramSetu.zip containing the complete project
+  (source, tests, migrations, records, scripts, this file). It never contains .env, databases, recordings, node_modules or
+  virtual environments, so unzipping over the project is safe. This file is also given separately as a plain text file.
+
+A7. Credit-efficient prompt (newest instruction)
+  OWNER'S WORDS: "Add this file to your main master prompts, which I have given to you: universal master prompt. It should also contain this efficient credit data usage. Update your prompt also. Use this from now"
+  OWNER'S WORDS: "grt me the files"
+  (the file: docs/prompts/Credit_Efficient_Development_Prompt.docx; text in docs/prompts/CREDIT_EFFICIENT_PROMPT.md)
+  HOW IT IS APPLIED: docs/prompts/UNIVERSAL_MASTER_PROMPT.md contains the governance prompt and this prompt together and is the prompt in force.
+  From now on: no tests or verification commands are run without the owner's approval of the exact command (A3 is replaced by this rule);
+  work not verified is reported NOT TESTED; statuses are IMPLEMENTED, VERIFIED, NOT TESTED, BLOCKED, KNOWN ISSUE; read files once, reuse
+  results, group edits, short reports; state when the final ZIP is expected at the start of a session and its contents and exclusions
+  before packaging.
+
+A6. Instruction file
+  OWNER'S WORDS: "I want you to give me, what are the mandatory commands you should follow, which I have given to you. Get me the list of that."
+  OWNER'S WORDS: "I think I want you to give an text file which contains all the key instructions which were given by me to you without any mistakes. You should fetch correctly"
+  HOW IT IS APPLIED: this file (OWNER_INSTRUCTIONS.txt).
+
+
+B. HOW WORK IS DONE (PROCESS AND APPROVAL)
+------------------------------------------
+B1. Follow the governance flow
+  OWNER'S WORDS: "add that in the zip file follow the same flow discribed"
+  (the attached document is stored in docs/prompts/GOVERNANCE_PROMPT.md)
+  HOW IT IS APPLIED (taken from that document): inspect first; then present a session proposal (baseline, tasks, files,
+  risks, whether migrations/credentials/paid services are involved, tests, deliverables, limits); WAIT FOR APPROVAL; work on a
+  feature branch; never merge to the main branch (the owner merges); run lint/type-check/tests/build; report with
+  evidence-only statuses (PLANNED, IN PROGRESS, IMPLEMENTED - NOT VERIFIED, TESTED - PASS, PARTIAL, FAIL, BLOCKED,
+  NOT TESTED, DEPLOYED - VERIFIED); update the records (CURRENT_STATUS, TASKS, REQUIREMENTS, DECISIONS, CHANGELOG,
+  KNOWN_ISSUES, TESTING, AI_AGENT_LOG); no secrets in code, logs or packages; never claim anything that was not verified.
+
+B2. Proposals are shown to the owner before building
+  OWNER'S WORDS: "These are the small changes that should be made in your proposal, then you can get the approval when you update the proposal and display to me"
+  HOW IT IS APPLIED: when the owner corrects a proposal, update it, show it, and wait.
+
+B3. Approvals already given
+  OWNER'S WORDS: "approved" (automatic language identification, S-04)
+  OWNER'S WORDS: "YAP APPROVED FOR ALL APPROVALS  GET BACK TO WORK"
+  HOW IT IS APPLIED: the approved plan is S-01 (records), S-05 (conversation core), then S-06 translation/abusive-language
+  rewrite, S-07 citizen screen, S-08 complainant photo, S-09 admin portal, S-10 employee workflow, S-11 Taluk, S-12 final
+  testing (see MASTER_PLAN.md and DECISIONS.md). Each session still ends with a report.
+
+B4. Build all the stages neatly, one by one
+  OWNER'S WORDS: "get backto work and mplement all of the given stages one by one neatly"
+  HOW IT IS APPLIED: stage by stage, not all at once; each stage finished and reported before the next.
+
+B5. Keep working until a part is complete
+  OWNER'S WORDS: "CONTINUE" / "continue" / "get back to work"
+  HOW IT IS APPLIED: resume the current task without asking again.
+
+B6. Rules repeated in the owner's specifications (stored in docs/prompts/)
+  - "Do not use mock responses, simulated transcription, hardcoded AI classifications, or placeholder functionality in production features."
+  - "Do not claim that any feature is complete until it has been implemented and tested."
+  - "Do not rebuild or replace the entire application" - reuse and preserve working functionality and existing data.
+  - Never hardcode or expose API keys; use environment variables.
+
+
+C. WHAT THE PRODUCT MUST DO (THE OWNER'S OWN WORDS)
+---------------------------------------------------
+C1. The idea
+  OWNER'S WORDS: "making a complaint portal for gram panchayat portal. Like gram panchayat people do not have their complaint portals."
+  OWNER'S WORDS: "Adding conversational UI to the web page makes conversation more easier."
+  OWNER'S WORDS: "I want this web page to be conversational in any languages, majorly Kannada, English and Hindi. These three languages should be the mandatory part, wherein there will be some parts like complaint portal, admin portal, login, administration login, all those things."
+  OWNER'S WORDS: "the access, the one which will be for the user will be like a mic with their gram panchayat leader photo and their village name and a mic option, wherein the people click that mic and say their problem in their common words."
+  OWNER'S WORDS: "it should automatically detect and remove the unnecessary words and mainly highlight the, like birth certificate problem is there, it should highlight and create a sentence, and it will be re-verified by telling that sentence in that language in which the person will be given the complaint."
+  OWNER'S WORDS: "once the complaint is confirmed from the person who is giving the complaint, it will be automatically taken as a complaint and registered to the respected worker or the proper person who will be having that authority, and it will be solved."
+
+C2. Logins
+  OWNER'S WORDS: "user don't have login, so it's okay, but the admins and their respected part authority holders should have their login pages, basic login page using mobile number or password or username or password. That's it."
+
+C3. Fully by voice, for people who cannot read
+  OWNER'S WORDS: "it should be fully conversational automatically the place name and everything be pre-mentioned if required also it should be conversational only like it should orally because no one know to type or select there may be some literates but most of them will be illiterate"
+  OWNER'S WORDS: "it will be telling like which department it is going to select and others like this is his department and taken as near landmark that this it should be asking in oral then it should auto register just it should say the problem statement which will be given by the user which will be policed and remove some unwanted words such as bad words and those should be filtered and it will be spoken told back to the complaint giving person are the changes"
+
+C4. Department and location are chosen by the AI; officers can listen
+  OWNER'S WORDS: "department location should be automatically recognised by the users complaint. It should automatically recognised by AI and it should be assigned automatically"
+  OWNER'S WORDS: "the assigned officer should be able to listen the audio recording, which will be recorded during the transcription, if they cannot understand the transcription, then the audio recording will be used that should be visible in the complaint part only where they can click and listen to the audio"
+
+C5. The newest requests (latest messages)
+  OWNER'S WORDS: "it is always saying our voice service is not available. Your problem is already saved, then audio recording just is saved, no transcription is there, nothing. What's happening?"
+  OWNER'S WORDS: "solve the error"
+  OWNER'S WORDS: "it should look like an WhatsApp chat conversation, first task question, the answer should be their next question from that, then answer this should be recorded like a chat which will be shown along there where the mic button is pressed after that it should be work like an chat"
+  OWNER'S WORDS: "some of the problems in the admin page are  not implemented still yet that is like clicking on the button should show which are pending that one is not working, which I have been explained already in the previous prompt, you can go and check"
+  HOW IT IS APPLIED: the speech error is being fixed now (see the session report); the chat-style conversation screen and the
+  clickable admin cards are in the approved plan (S-07 and S-09) and are listed in REQUIREMENTS.md (CIT-*, ADM-05).
+
+C6. Full written specifications (verbatim copies)
+  docs/prompts/SPEC_2_CONVERSATIONAL_UPGRADE.md       the 8-stage conversational AI / speech / UI upgrade
+  docs/prompts/SPEC_3_PAGES_1_TO_4_NOTES.md           the owner's four pages of notes after viewing the web page
+  docs/prompts/SPEC_4_COMPLETE_MODIFICATION_REQUIREMENTS.md   the five-page modification specification (most recent)
+  docs/prompts/GOVERNANCE_PROMPT.md                   the engineering governance rules
+
+C7. Optional providers the owner asked about
+  OWNER'S WORDS: "Can I go with an queen 2.5 model which is locally installed in me?"   (Qwen 2.5 through Ollama: supported as an OPTIONAL local model for the understanding step only; it cannot transcribe speech.)
+  OWNER'S WORDS: "Let Shivam's API key stay there, but add Gemini's API key to it first to this work"   (Sarvam stays; Gemini is NOT integrated yet. Decision D-16: waiting for the owner to choose the scope and the data policy. The key is only saved in the local .env.)
+
+
+D. KNOWN CONFLICTS AND HOW THEY WERE RESOLVED
+---------------------------------------------
+D1. Silence: page 1 notes say "remind once or twice, then automatically reject the complaint"; the five-page specification says
+    "pause or terminate the session safely ... Provide retry and resume options instead of silently rejecting genuine complaints."
+    Resolution (D-09): two spoken reminders, then pause with a resume button; the conversation is kept for 10 minutes; silence is never filed.
+D2. "Select the language first" (notes) versus "automatic language detection" (specification): automatic detection stays the default and
+    the globe/language control overrides it (D-02). Browsers cannot speak before a tap, so the spoken instruction plays after the first tap (D-10).
+D3. Commands "one by one" versus "complete outputs at once": commands are given one per block, but the full list is given in one reply.
+
+
+E. CHECKLIST THE ASSISTANT RUNS BEFORE EVERY DELIVERY
+-----------------------------------------------------
+[ ] The session proposal was approved (or falls inside the plan the owner approved).
+[ ] Work was done on a feature branch; nothing merged to the main branch.
+[ ] No test, lint, type-check or build command was run without the owner's approval of the exact command; anything not run is reported NOT TESTED.
+[ ] Records updated (CURRENT_STATUS, TASKS, REQUIREMENTS, DECISIONS, CHANGELOG, KNOWN_ISSUES, TESTING, AI_AGENT_LOG).
+[ ] Secret scan done; no .env, database, recordings, node_modules or virtual environment inside the zip.
+[ ] ONE zip file (GramSetu.zip) delivered; this instruction file included inside it and given separately.
+[ ] Commands for the owner are one per block, macOS, with the folder, plus a short manual checklist.
+[ ] The reply is short and uses the statuses IMPLEMENTED, VERIFIED, NOT TESTED, BLOCKED, KNOWN ISSUE.
+[ ] Session start: the planned ZIP delivery point was stated; before packaging, the contents and exclusions were stated.

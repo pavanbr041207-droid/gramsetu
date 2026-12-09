@@ -47,9 +47,13 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
+from app.core.errors import register_error_handlers  # noqa: E402
+register_error_handlers(app)   # CR#3: every error body also carries a stable `code` and `params`
+
 app.add_middleware(
-    CORSMiddleware, allow_origins=settings.cors_origins, allow_credentials=False,
-    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"], allow_headers=["Authorization", "Content-Type"],
+    CORSMiddleware, allow_origins=settings.cors_origins,
+    allow_credentials=bool(settings.AUTH_COOKIE_ENABLED and "*" not in settings.cors_origins),   # cookies are only ever sent to the listed origins
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"], allow_headers=["Authorization", "Content-Type", "X-Requested-With"],
 )
 
 

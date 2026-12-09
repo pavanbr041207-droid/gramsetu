@@ -2,7 +2,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Optional, List, Any
 import bcrypt
 import jwt
-from fastapi import HTTPException, status, Depends
+from fastapi import HTTPException, status, Depends, Request
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from app.core.config import settings
 
@@ -51,17 +51,30 @@ def decode_access_token(token: str) -> Optional[dict]:
     except Exception:
         return None
 
+CSRF_HEADER = "x-requested-with"
+CSRF_VALUE = "gramsetu"
+SAFE_METHODS = ("GET", "HEAD", "OPTIONS")
+
+
 async def get_current_user_payload(
+    request: Request,
     credentials: Optional[HTTPAuthorizationCredentials] = Depends(security_bearer),
     db=Depends(_get_db_dep),
 ) -> dict:
-    if not credentials:
+    token = credentials.credentials if credentials else None
+    if not token and settings.AUTH_COOKIE_ENABLED:
+        # KI-15: the HttpOnly sign-in cookie. JavaScript cannot read it, so a script injected into the page cannot steal the session.
+        token = request.cookies.get(settings.AUTH_COOKIE_NAME)
+        if token and request.method not in SAFE_METHODS and request.headers.get(CSRF_HEADER, "").lower() != CSRF_VALUE:
+            # cookie-authenticated changes must carry a header that a foreign website cannot add (CSRF defence, on top of SameSite)
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Missing X-Requested-With: GramSetu header")
+    if not token:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Authentication credentials not provided",
             headers={"WWW-Authenticate": "Bearer"},
         )
-    payload = decode_access_token(credentials.credentials)
+    payload = decode_access_token(token)
     if not payload:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,

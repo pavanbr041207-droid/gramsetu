@@ -3,13 +3,13 @@ from datetime import datetime, timedelta, timezone
 from typing import Optional, List
 
 from fastapi import HTTPException, status
-from sqlalchemy import select, desc
+from sqlalchemy import select, desc, func, or_
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.models.entities import (
     Complaint, Attachment, Village, Ward, Employee, ComplaintCategory, AudioRecording,
-    AssignmentHistory, Department,
+    AssignmentHistory, Department, GramPanchayat,
 )
 from app.schemas.schemas import (
     ComplaintCreate, StatusUpdateRequest, AssignRequest, ReopenRequest, ComplaintOut, AudioMetaOut,
@@ -23,6 +23,7 @@ from app.services.duplicate_service import suggest_duplicates
 REOPEN_WINDOW_DAYS = 14
 SENIOR_ROLES = ["SUPERVISOR", "PANCHAYAT_ADMIN", "SYSTEM_ADMIN"]
 ADMIN_ROLES = ["PANCHAYAT_ADMIN", "SYSTEM_ADMIN"]
+TALUK_ROLE = "TALUK_OFFICER"   # S-11: read-only view of every Panchayat complaint inside one taluk
 EVIDENCE_PREFIX = "/api/v1/attachments/files/"
 
 # Lifecycle: Submitted > Pending verification > Registered > Assigned > In progress > Awaiting info > Resolved > Reopened > Closed
@@ -57,6 +58,29 @@ async def employee_for_user(db: AsyncSession, user_id: str) -> Optional[Employee
     return (await db.execute(select(Employee).where(Employee.user_id == user_id))).scalars().first()
 
 
+def taluk_condition(taluk: str):
+    """SQL condition: the complaint's village (or that village's Gram Panchayat) belongs to this taluk. Needs Village and GramPanchayat joined."""
+    t = (taluk or "").strip().lower()
+    return or_(func.lower(Village.taluk) == t, func.lower(GramPanchayat.taluk) == t)
+
+
+async def complaint_in_taluk(db: AsyncSession, complaint: Complaint, taluk: Optional[str]) -> bool:
+    if not taluk or not complaint.village_id:
+        return False
+    q = (select(Village.id).select_from(Village).outerjoin(GramPanchayat, Village.gram_panchayat_id == GramPanchayat.id)
+         .where(Village.id == complaint.village_id, taluk_condition(taluk)))
+    return (await db.execute(q)).first() is not None
+
+
+async def assert_can_view(db: AsyncSession, complaint: Complaint, actor: dict):
+    """Read access: everything assert_can_access allows, plus a taluk officer for complaints inside their taluk."""
+    if actor.get("role") == TALUK_ROLE:
+        if await complaint_in_taluk(db, complaint, actor.get("taluk")):
+            return
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="This complaint is outside your taluk")
+    await assert_can_access(db, complaint, actor)
+
+
 async def assert_can_access(db: AsyncSession, complaint: Complaint, actor: dict):
     role = actor.get("role")
     if role in SENIOR_ROLES:
@@ -68,23 +92,33 @@ async def assert_can_access(db: AsyncSession, complaint: Complaint, actor: dict)
     raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="You are not authorised for this complaint")
 
 
+def _meta(rec: AudioRecording, primary_id: Optional[str]) -> AudioMetaOut:
+    return AudioMetaOut(
+        id=rec.id, mime_type=rec.mime_type, size_bytes=rec.size_bytes, duration_seconds=rec.duration_seconds,
+        language=rec.language, detected_language=rec.detected_language, recorded_at=rec.recorded_at,
+        transcription_status=rec.transcription_status, processing_status=rec.processing_status,
+        transcript_original=rec.transcript_original, transcript_verified=rec.transcript_verified,
+        transcript_error=rec.transcript_error, deleted=bool(rec.deleted_at), sequence=rec.sequence, is_primary=(rec.id == primary_id),
+        purpose=rec.purpose)
+
+
 async def to_out(db: AsyncSession, c: Complaint, include_audio: bool = True) -> ComplaintOut:
-    audio = None
-    if include_audio and c.audio_id:
-        rec = (await db.execute(select(AudioRecording).where(AudioRecording.id == c.audio_id))).scalars().first()
-        if rec:
-            audio = AudioMetaOut(
-                id=rec.id, mime_type=rec.mime_type, size_bytes=rec.size_bytes, duration_seconds=rec.duration_seconds,
-                language=rec.language, detected_language=rec.detected_language, recorded_at=rec.recorded_at,
-                transcription_status=rec.transcription_status, processing_status=rec.processing_status,
-                transcript_original=rec.transcript_original, transcript_verified=rec.transcript_verified,
-                transcript_error=rec.transcript_error, deleted=bool(rec.deleted_at))
+    audio, clips = None, []
+    if include_audio:
+        recs = (await db.execute(select(AudioRecording).where(AudioRecording.complaint_id == c.id)
+                                 .order_by(AudioRecording.sequence, AudioRecording.created_at))).scalars().all()
+        if c.audio_id and not any(r.id == c.audio_id for r in recs):   # complaints created before clip ordering existed
+            legacy = (await db.execute(select(AudioRecording).where(AudioRecording.id == c.audio_id))).scalars().first()
+            if legacy:
+                recs = [legacy] + recs
+        clips = [_meta(r, c.audio_id) for r in recs]
+        audio = next((m for m in clips if m.is_primary), clips[0] if clips else None)
     out = ComplaintOut.model_validate(c, from_attributes=True)
     out.village_name = c.village.name if c.village else None
     out.ward_name = c.ward.ward_name if c.ward else None
     out.department_name = c.department.name if c.department else None
     out.employee_name = c.assigned_employee.user.full_name if (c.assigned_employee and c.assigned_employee.user) else None
-    out.audio = audio
+    out.audio, out.audio_clips = audio, clips
     return out
 
 
@@ -100,10 +134,14 @@ class ComplaintService:
 
     @staticmethod
     async def validate_location_and_category(db: AsyncSession, data: ComplaintCreate):
-        village = (await db.execute(select(Village).where(Village.id == data.village_id, Village.is_active == True))).scalars().first()
-        if not village:
-            raise HTTPException(status_code=422, detail="Village is not a configured Panchayat village")
-        if data.ward_id:
+        village = None
+        if data.village_id is None and data.hold_for_verification:
+            pass   # an officer sets the village during manual review
+        else:
+            village = (await db.execute(select(Village).where(Village.id == data.village_id, Village.is_active == True))).scalars().first()
+            if not village:
+                raise HTTPException(status_code=422, detail="Village is not a configured Panchayat village")
+        if data.ward_id and village:
             ward = (await db.execute(select(Ward).where(Ward.id == data.ward_id))).scalars().first()
             if not ward or ward.village_id != village.id:
                 raise HTTPException(status_code=422, detail="Ward does not belong to the selected village")
@@ -180,7 +218,7 @@ class ComplaintService:
         await notification_service.send_sms_alert(
             db, phone=data.citizen_phone, template_code="TICKET_CREATED",
             message=f"GramSetu: complaint {ticket_id} received. We will update you as it progresses.")
-        n_dup = await suggest_duplicates(db, complaint)
+        n_dup = await suggest_duplicates(db, complaint) if complaint.village_id else 0
         if n_dup:
             await notification_service.notify_role(db, "PANCHAYAT_ADMIN", "Possible duplicate", f"{ticket_id} may duplicate {n_dup} other complaint(s).", complaint.id, "DUPLICATE")
         await db.commit()
@@ -195,8 +233,18 @@ class ComplaintService:
     async def list_complaints(db: AsyncSession, status: Optional[str] = None, category: Optional[str] = None,
                               village_id: Optional[str] = None, department_id: Optional[str] = None,
                               employee_id: Optional[str] = None, is_overdue: Optional[bool] = None,
-                              needs_review: Optional[bool] = None, limit: int = 50, offset: int = 0) -> List[Complaint]:
+                              needs_review: Optional[bool] = None, limit: int = 50, offset: int = 0,
+                              taluk: Optional[str] = None, escalated: Optional[bool] = None, search: Optional[str] = None,
+                              statuses: Optional[List[str]] = None, priority: Optional[str] = None) -> List[Complaint]:
         q = select(Complaint).options(*_eager()).order_by(desc(Complaint.created_at))
+        if taluk:   # S-11 jurisdiction
+            q = q.join(Village, Complaint.village_id == Village.id).outerjoin(GramPanchayat, Village.gram_panchayat_id == GramPanchayat.id).where(taluk_condition(taluk))
+        if statuses: q = q.where(Complaint.status.in_(statuses))
+        if priority: q = q.where(Complaint.priority == priority)
+        if escalated is not None: q = q.where(Complaint.is_escalated == escalated)
+        if search:   # S-09: ticket number or words of the description
+            like = f"%{search.strip()[:60]}%"
+            q = q.where(or_(Complaint.ticket_id.ilike(like), Complaint.clean_description.ilike(like), Complaint.landmark.ilike(like)))
         if status: q = q.where(Complaint.status == status)
         if category: q = q.where(Complaint.category == category)
         if village_id: q = q.where(Complaint.village_id == village_id)

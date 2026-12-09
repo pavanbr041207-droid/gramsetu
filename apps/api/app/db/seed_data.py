@@ -88,12 +88,12 @@ async def seed_database(db: AsyncSession):
 
     # 3. Departments
     departments = [
-        Department(name="Sanitation & Public Health", code="SANITATION", description="Drainage channels, sewage clearing, anti-larval spraying", contact_email="sanitation@gramsetu.gov.in"),
-        Department(name="Water Supply", code="WATER", description="Clean drinking water pipeline, pump maintenance, public taps", contact_email="water@gramsetu.gov.in"),
-        Department(name="Public Works & Roads", code="WORKS", description="Pothole repairs, village roads, culverts and panchayat buildings", contact_email="works@gramsetu.gov.in"),
-        Department(name="Street Lighting & Electrical", code="ELECTRICAL", description="Streetlight poles, LED repairs, phase faults in village", contact_email="electrical@gramsetu.gov.in"),
-        Department(name="Panchayat Office - Certificates & Services", code="OFFICE", description="Certificates, ration card, pension and other services", contact_email="office@gramsetu.gov.in"),
-        Department(name="Waste Management & Cleanliness", code="WASTE", description="Solid waste collection, dustbin clearing, bio-waste pits", contact_email="waste@gramsetu.gov.in"),
+        Department(name="Sanitation & Public Health", code="SANITATION", name_kn="ನೈರ್ಮಲ್ಯ ಮತ್ತು ಸಾರ್ವಜನಿಕ ಆರೋಗ್ಯ", name_hi="स्वच्छता और सार्वजनिक स्वास्थ्य", responsibilities="Drains, sewage, blocked or overflowing gutters, public toilets, mosquitoes, bad smell and sanitation problems", description="Drainage channels, sewage clearing, anti-larval spraying", contact_email="sanitation@gramsetu.gov.in"),
+        Department(name="Water Supply", code="WATER", name_kn="ನೀರು ಸರಬರಾಜು", name_hi="जल आपूर्ति", responsibilities="Drinking water supply, taps, pipelines, borewells, pumps, water shortage and leaks", description="Clean drinking water pipeline, pump maintenance, public taps", contact_email="water@gramsetu.gov.in"),
+        Department(name="Public Works & Roads", code="WORKS", name_kn="ಸಾರ್ವಜನಿಕ ಕಾಮಗಾರಿ ಮತ್ತು ರಸ್ತೆಗಳು", name_hi="लोक निर्माण और सड़कें", responsibilities="Roads, potholes, culverts, footpaths, Panchayat buildings, anganwadi and waterlogging on roads", description="Pothole repairs, village roads, culverts and panchayat buildings", contact_email="works@gramsetu.gov.in"),
+        Department(name="Street Lighting & Electrical", code="ELECTRICAL", name_kn="ಬೀದಿ ದೀಪ ಮತ್ತು ವಿದ್ಯುತ್", name_hi="स्ट्रीट लाइट और बिजली", responsibilities="Street lights, lamp posts, electric poles and wiring in public places", description="Streetlight poles, LED repairs, phase faults in village", contact_email="electrical@gramsetu.gov.in"),
+        Department(name="Panchayat Office - Certificates & Services", code="OFFICE", name_kn="ಪಂಚಾಯತ್ ಕಚೇರಿ ಸೇವೆಗಳು", name_hi="पंचायत कार्यालय सेवाएं", responsibilities="Birth, death, caste and income certificates, ration card, pension and other Panchayat services", description="Certificates, ration card, pension and other services", contact_email="office@gramsetu.gov.in"),
+        Department(name="Waste Management & Cleanliness", code="WASTE", name_kn="ತ್ಯಾಜ್ಯ ನಿರ್ವಹಣೆ", name_hi="कचरा प्रबंधन", responsibilities="Garbage collection, dustbins, dumping and solid waste disposal", description="Solid waste collection, dustbin clearing, bio-waste pits", contact_email="waste@gramsetu.gov.in"),
     ]
     db.add_all(departments)
     await db.flush()

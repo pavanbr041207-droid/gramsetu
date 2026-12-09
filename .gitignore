@@ -10,3 +10,4 @@ gramsetu.db
 media_uploads/
 private_audio/
 .pytest_cache/
+venv312/

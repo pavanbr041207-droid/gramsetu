@@ -1,14 +1,18 @@
 """Citizen-facing tracking. Citizens have no login, so access is by ticket number plus the last 4 digits of
 their mobile. The anonymous view exposes no personal data and no audio."""
+from datetime import date as date_type, datetime, timedelta, timezone
 from typing import List, Optional
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
 from pydantic import BaseModel, Field
 from sqlalchemy import select, desc
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_db
 from app.core.rate_limiter import rate_limit_track, rate_limit_conversation
-from app.models.entities import Complaint, ComplaintCategory
+from app.core.config import settings
+from app.models.entities import Complaint, ComplaintCategory, Appointment, Attachment
+from app.api.v1.endpoints.attachments import _store as store_image
+from app.services import appointment_service
 from app.schemas.schemas import ReopenRequest
 from app.services.complaint_service import complaint_service, _eager
 
@@ -40,6 +44,10 @@ class CitizenComplaint(PublicComplaint):
     resolution_notes: Optional[str] = None
     can_reopen: bool = False
     feedback_rating: Optional[int] = None
+    # S-07: shown only after the citizen proves the ticket with the last 4 digits of their mobile
+    officer_name: Optional[str] = None
+    officer_designation: Optional[str] = None
+    officer_phone: Optional[str] = None
 
 
 class PhoneProof(BaseModel):
@@ -86,9 +94,13 @@ async def track_public(ticket: str, db: AsyncSession = Depends(get_db)):
 async def track_owner_view(ticket: str, body: PhoneProof, db: AsyncSession = Depends(get_db)):
     c = await _load(db, ticket)
     _check_phone(c, body.phone_last4)
+    emp = c.assigned_employee
     return CitizenComplaint(**_public(c), clean_description=c.clean_description, landmark=c.landmark,
                             department_name=c.department.name if c.department else None, resolution_notes=c.resolution_notes,
-                            can_reopen=c.status in ("RESOLVED", "CLOSED"), feedback_rating=c.feedback_rating)
+                            can_reopen=c.status in ("RESOLVED", "CLOSED"), feedback_rating=c.feedback_rating,
+                            officer_name=emp.user.full_name if (emp and emp.user) else None,
+                            officer_designation=emp.designation if emp else None,
+                            officer_phone=emp.user.phone if (emp and emp.user) else None)
 
 
 @router.post("/track/{ticket}/feedback", dependencies=[Depends(rate_limit_track)])
@@ -124,3 +136,48 @@ async def public_registry(village_id: Optional[str] = Query(None), status: Optio
     if status: q = q.where(Complaint.status == status)
     return [RegistryRow(ticket_id=c.ticket_id, category=c.category, village_name=c.village.name if c.village else None,
                         status=c.status, created_at=c.created_at.isoformat()) for c in (await db.execute(q)).scalars().all()]
+
+
+# ------------------------------------------------------------------ S-10 appointments (citizen side, ticket + last 4 digits)
+class AppointmentBody(PhoneProof):
+    purpose: str = Field(..., min_length=3, max_length=500)
+    preferred_date: Optional[date_type] = None
+
+
+@router.post("/track/{ticket}/appointments", dependencies=[Depends(rate_limit_track)])
+async def request_appointment(ticket: str, body: AppointmentBody, db: AsyncSession = Depends(get_db)):
+    """The citizen asks to meet the officer handling the complaint. The serial number is unique for that day."""
+    c = await _load(db, ticket)
+    _check_phone(c, body.phone_last4)
+    a = await appointment_service.create_appointment(
+        db, citizen_name=c.citizen_name, citizen_phone=c.citizen_phone, purpose=body.purpose, complaint_id=c.id,
+        employee_id=c.assigned_employee_id, on_date=body.preferred_date)
+    return appointment_service.citizen_view(a)
+
+
+@router.post("/track/{ticket}/appointments/list", dependencies=[Depends(rate_limit_track)])
+async def my_appointments(ticket: str, body: PhoneProof, db: AsyncSession = Depends(get_db)):
+    c = await _load(db, ticket)
+    _check_phone(c, body.phone_last4)
+    rows = (await db.execute(select(Appointment).where(Appointment.complaint_id == c.id).order_by(desc(Appointment.appointment_date)))).scalars().all()
+    return [appointment_service.citizen_view(a) for a in rows]
+
+
+# ------------------------------------------------------------------ S-08 optional citizen photo (consent, private, 90-day retention)
+@router.post("/track/{ticket}/photo", dependencies=[Depends(rate_limit_track)])
+async def add_citizen_photo(ticket: str, phone_last4: str = Form(..., min_length=4, max_length=4, pattern=r"^\d{4}$"),
+                            consent: bool = Form(False), file: UploadFile = File(...), db: AsyncSession = Depends(get_db)):
+    """Optional photo of the problem. Needs the citizen's consent. Stored privately (officials only) and deleted automatically."""
+    if not consent:
+        raise HTTPException(status_code=400, detail="Consent is required to store a photo")
+    c = await _load(db, ticket)
+    _check_phone(c, phone_last4)
+    have = sum(1 for a in c.attachments if a.attachment_type == "CITIZEN_PHOTO")
+    if have >= settings.MAX_CITIZEN_PHOTOS_PER_COMPLAINT:
+        raise HTTPException(status_code=409, detail=f"At most {settings.MAX_CITIZEN_PHOTOS_PER_COMPLAINT} photos per complaint")
+    saved = await store_image(file)
+    db.add(Attachment(complaint_id=c.id, file_name=saved["file_url"].split("/")[-1], file_url=saved["file_url"],
+                      file_type=saved["content_type"], file_size=saved["file_size"], attachment_type="CITIZEN_PHOTO",
+                      uploaded_by_role="CITIZEN", retention_until=datetime.now(timezone.utc) + timedelta(days=settings.CITIZEN_PHOTO_RETENTION_DAYS)))
+    await db.commit()
+    return {"ok": True}

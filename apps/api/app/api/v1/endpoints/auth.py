@@ -1,5 +1,6 @@
 from datetime import datetime, timedelta, timezone
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Response, status
+from app.core.errors import CodedHTTPException
 from sqlalchemy import select, or_
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -12,7 +13,7 @@ from app.models.entities import User, Employee
 from app.schemas.schemas import LoginRequest, TokenResponse, UserOut, ChangePasswordRequest
 
 router = APIRouter(prefix="/auth", tags=["Authentication"])
-OFFICIAL_ROLES = ("EMPLOYEE", "SUPERVISOR", "PANCHAYAT_ADMIN", "SYSTEM_ADMIN")
+OFFICIAL_ROLES = ("EMPLOYEE", "SUPERVISOR", "PANCHAYAT_ADMIN", "SYSTEM_ADMIN", "TALUK_OFFICER")
 _DUMMY_HASH = hash_password("timing-equalizer-Password1")
 BAD_LOGIN = "Incorrect username/mobile or password"
 
@@ -22,7 +23,7 @@ def _aware(dt):
 
 
 @router.post("/login", response_model=TokenResponse, dependencies=[Depends(rate_limit_auth)])
-async def login(req: LoginRequest, db: AsyncSession = Depends(get_db)):
+async def login(req: LoginRequest, response: Response, db: AsyncSession = Depends(get_db)):
     """Officials only (employee, supervisor, administrators). Citizens do not log in.
     Identifier = username OR 10-digit mobile number."""
     ident = req.identifier.strip()
@@ -34,8 +35,9 @@ async def login(req: LoginRequest, db: AsyncSession = Depends(get_db)):
 
     now = datetime.now(timezone.utc)
     if user and user.locked_until and _aware(user.locked_until) > now:
-        raise HTTPException(status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-                            detail=f"Account temporarily locked. Try again in {settings.LOCKOUT_MINUTES} minutes.")
+        wait = max(1, int((_aware(user.locked_until) - now).total_seconds()))
+        raise CodedHTTPException(status.HTTP_429_TOO_MANY_REQUESTS, f"Account temporarily locked. Try again in {settings.LOCKOUT_MINUTES} minutes.",
+                                 "LOGIN_LOCKED", {"retry_after_seconds": wait}, {"Retry-After": str(wait)})
 
     ok = verify_password(req.password, user.hashed_password if user else _DUMMY_HASH)  # constant-ish time
     if not user or not ok or not user.is_active:
@@ -56,9 +58,12 @@ async def login(req: LoginRequest, db: AsyncSession = Depends(get_db)):
             department_id, village_id = emp.department_id, emp.village_id
 
     token = create_access_token({"sub": user.id, "user_id": user.id, "username": user.username, "role": user.role,
-                                 "full_name": user.full_name, "department_id": department_id, "tv": user.token_version or 0})
+                                 "full_name": user.full_name, "department_id": department_id, "taluk": user.taluk, "tv": user.token_version or 0})
+    if settings.AUTH_COOKIE_ENABLED:   # KI-15: also sign the browser in with an HttpOnly cookie (the token in the body still works for the Authorization header)
+        response.set_cookie(settings.AUTH_COOKIE_NAME, token, max_age=settings.ACCESS_TOKEN_EXPIRE_MINUTES * 60, httponly=True,
+                            samesite="lax", secure=settings.is_production, path="/")
     return TokenResponse(access_token=token, role=user.role, user_id=user.id, full_name=user.full_name,
-                         username=user.username, department_id=department_id, village_id=village_id,
+                         username=user.username, department_id=department_id, village_id=village_id, taluk=user.taluk,
                          must_change_password=bool(user.must_change_password))
 
 
@@ -71,11 +76,12 @@ async def get_me(payload: dict = Depends(get_current_user_payload), db: AsyncSes
 
 
 @router.post("/logout", status_code=204)
-async def logout(payload: dict = Depends(get_current_user_payload), db: AsyncSession = Depends(get_db)):
+async def logout(response: Response, payload: dict = Depends(get_current_user_payload), db: AsyncSession = Depends(get_db)):
     """Server-side revocation: bumps token_version so every issued token for this user stops working."""
     user = (await db.execute(select(User).where(User.id == payload.get("user_id")))).scalars().first()
     user.token_version = (user.token_version or 0) + 1
     await db.commit()
+    response.delete_cookie(settings.AUTH_COOKIE_NAME, path="/")
 
 
 @router.post("/change-password", status_code=204, dependencies=[Depends(rate_limit_auth)])
@@ -86,9 +92,9 @@ async def change_password(req: ChangePasswordRequest, payload: dict = Depends(ge
         raise HTTPException(status_code=400, detail="Current password is incorrect")
     problem = validate_password_strength(req.new_password)
     if problem:
-        raise HTTPException(status_code=422, detail=problem)
+        raise CodedHTTPException(422, problem, "PASSWORD_WEAK", {"min_length": settings.MIN_PASSWORD_LENGTH, "needs_upper": True, "needs_lower": True, "needs_digit": True})
     if verify_password(req.new_password, user.hashed_password):
-        raise HTTPException(status_code=422, detail="New password must be different")
+        raise CodedHTTPException(422, "New password must be different", "PASSWORD_SAME_AS_OLD")
     user.hashed_password, user.must_change_password = hash_password(req.new_password), False
     user.token_version = (user.token_version or 0) + 1
     await db.commit()

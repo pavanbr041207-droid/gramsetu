@@ -10,9 +10,9 @@ Run: `pip install -r apps/api/requirements-dev.txt && pytest` (repo root). Front
 | Stage 3 audio (consent, validation, privacy, failure paths, review, access control, deletion) | 17 | pass |
 | Stage 4 workflow (routing, lifecycle, evidence, ownership, SLA, duplicates, reopen, analytics) | 14 | pass |
 | Stage 5 security (login, lockout, revocation, authorisation, public privacy, config, rate limits, webhooks) | 34 | pass |
-| End-to-end, provider HTTP (mocked), IVR, retention | 11 | pass |
+| End-to-end, provider HTTP (mocked), real ffmpeg chunking, Sarvam/Ollama/Anthropic request shapes, TTS, IVR, retention | 21 | pass |
 | Migrations (original schema + data, no model drift, downgrade round-trip) | 3 | pass |
-| **Total** | **103** | **all pass (about 23 s)** |
+| **Total** | **113** | **all pass (about 25 s)** |
 
 Also executed: frontend `tsc --noEmit` clean, `eslint src` 0 errors, `next build` succeeds; real `uvicorn` start-up with Alembic + seed + a real multipart upload against the running server; upgrade of the original project's `gramsetu.db` (41 complaints, 15 users preserved).
 
@@ -22,7 +22,7 @@ Also executed: frontend `tsc --noEmit` clean, `eslint src` 0 errors, `next build
 
 ## What was NOT tested here (be honest before go-live)
 1. **No real browser**: MediaRecorder, waveform, consent UI, IndexedDB resume, speechSynthesis voices, mobile layout. Only typecheck/build/lint.
-2. **No real speech or AI provider**: Sarvam/OpenAI/Anthropic calls are verified only against mocked HTTP. Endpoint/parameter names follow public documentation and must be confirmed with your keys.
+2. **No real speech or AI provider**: Sarvam/OpenAI/Anthropic/Ollama calls are verified only against mocked HTTP (request shapes follow the providers' current public documentation: Sarvam `saaras:v3` + `mode`, 30-second REST limit handled by real ffmpeg splitting, `bulbul:v3` TTS). Confirm with your keys.
 3. **No real Kannada/Hindi/English recordings**, so STT accuracy, category accuracy, village/landmark extraction accuracy and meaning preservation are **unmeasured**.
 4. No SMS/WhatsApp/telephony gateway, no load or penetration test, no accessibility audit with real users.
 

@@ -1,5 +1,6 @@
 import json
 from conftest import FakeLLM
+from helpers import complete_contact
 from app.providers import ai
 from app.services.conversation_service import classify_confirmation
 from app.services import understanding as u
@@ -51,8 +52,9 @@ async def test_category_must_be_in_configured_list(client):
     llm(category="MADE_UP_CATEGORY")
     s = await start(client)
     r = await say(client, s["session_token"], SCHOOL)
-    assert not r["collected_data"].get("category")
-    assert r["missing_fields"] == ["category"]
+    d = r["collected_data"]
+    assert d["category"] == "OTHER" and d["needs_review"] is True       # invented category rejected; officer will decide
+    assert "determined" in d["review_reason"] and r["missing_fields"] != ["category"]   # citizen is never asked to pick one
 
 
 async def test_ungrounded_landmark_is_dropped(client):
@@ -66,8 +68,8 @@ async def test_grounded_landmark_kept_and_not_asked_again(client):
     llm(landmark="school road")
     s = await start(client)
     r = await say(client, s["session_token"], SCHOOL)
-    assert r["current_state"] == "CONFIRMATION"
     assert r["collected_data"]["landmark"] == "school road"
+    assert r["missing_fields"] == ["name"]                              # landmark known -> straight to the next question
 
 
 async def test_kannada_village_name_matches_via_configured_script(client):
@@ -105,7 +107,9 @@ async def test_hindi_and_kannada_keywords_without_llm(client):
 async def test_ambiguous_keywords_ask_for_category_not_guess(client):
     s = await start(client)
     r = await say(client, s["session_token"], "Drain overflow and garbage and road pothole in Belur")
-    assert not r["collected_data"].get("category") and r["missing_fields"] == ["category"]
+    d = r["collected_data"]
+    assert d["category"] == "OTHER" and d["needs_review"] is True       # ambiguous -> not guessed, flagged for an officer
+    assert r["missing_fields"] != ["category"]
 
 
 async def test_question_is_not_registered_as_complaint(client):
@@ -121,13 +125,14 @@ async def test_followup_question_asked_once_and_only_when_ai_has_one(client):
     r = await say(client, s["session_token"], SCHOOL)
     assert r["missing_fields"] == ["detail"] and "rains" in r["system_response"]
     r2 = await say(client, s["session_token"], "Only when it rains")
-    assert r2["current_state"] == "CONFIRMATION"                       # not asked again
+    assert r2["missing_fields"] == ["name"]                            # the follow-up is not asked again
 
 
 async def test_citizen_correction_in_confirmation(client):
     llm(landmark="school road")
     s = await start(client)
     r = await say(client, s["session_token"], SCHOOL)
+    r = await complete_contact(client, s["session_token"], r)
     assert r["current_state"] == "CONFIRMATION"
     llm(landmark="school road", category="DRAINAGE_SEWAGE", cleaned_description="Drainage near the school road is blocked.")
     r = await say(client, s["session_token"], "No it is not the road, the drainage near the school road is blocked, village Belur")
@@ -138,6 +143,7 @@ async def test_multiple_issues_reported_to_citizen_not_merged(client):
     llm(landmark="school road", multiple_issues=["school road damaged", "street light off"])
     s = await start(client)
     r = await say(client, s["session_token"], SCHOOL + " Also the street light is off.")
+    r = await complete_contact(client, s["session_token"], r)
     assert r["collected_data"]["other_issues"] == ["street light off"]
     assert "separately" in r["system_response"].lower()
 
