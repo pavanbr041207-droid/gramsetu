@@ -20,6 +20,7 @@ class TokenResponse(BaseModel):
     username: str
     department_id: Optional[str] = None
     village_id: Optional[str] = None
+    taluk: Optional[str] = None
     must_change_password: bool = False
 
 class UserOut(BaseModel):
@@ -31,6 +32,7 @@ class UserOut(BaseModel):
     role: str
     is_active: bool
     created_at: datetime
+    taluk: Optional[str] = None
 
 # Geography & Organization Schemas
 class WardOut(BaseModel):
@@ -88,12 +90,12 @@ def _norm_phone(v: str) -> str:
 
 class ComplaintCreate(BaseModel):
     citizen_name: str = Field(..., min_length=2, max_length=100)
-    citizen_phone: str
+    citizen_phone: Optional[str] = None   # None only when the citizen could not/would not give a number
     category: str
     clean_description: str = Field(..., min_length=5)
     original_transcript: Optional[str] = None
     language: str = "en"
-    village_id: str
+    village_id: Optional[str] = None   # None only for held (PENDING_VERIFICATION) complaints
     ward_id: Optional[str] = None
     landmark: Optional[str] = None
     latitude: Optional[float] = None
@@ -112,7 +114,7 @@ class ComplaintCreate(BaseModel):
     @field_validator("citizen_phone")
     @classmethod
     def _phone_ok(cls, v):
-        return _norm_phone(v)
+        return _norm_phone(v) if v else None
 
 class ComplaintEventOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
@@ -143,13 +145,13 @@ class ComplaintOut(BaseModel):
     id: str
     ticket_id: str
     citizen_name: str
-    citizen_phone: str
+    citizen_phone: Optional[str] = None
     channel: str
     category: str
     clean_description: str
     original_transcript: Optional[str] = None
     language: str
-    village_id: str
+    village_id: Optional[str] = None
     village_name: Optional[str] = None
     ward_id: Optional[str] = None
     ward_name: Optional[str] = None
@@ -179,7 +181,8 @@ class ComplaintOut(BaseModel):
     escalation_level: int = 0
     feedback_rating: Optional[int] = None
     feedback_text: Optional[str] = None
-    audio: Optional["AudioMetaOut"] = None
+    audio: Optional["AudioMetaOut"] = None            # the original complaint recording (first clip with speech)
+    audio_clips: List["AudioMetaOut"] = []             # every recording of the conversation, in order
     events: List[ComplaintEventOut] = []
     attachments: List[AttachmentOut] = []
 
@@ -198,6 +201,9 @@ class AudioMetaOut(BaseModel):
     transcript_verified: Optional[str] = None
     transcript_error: Optional[str] = None
     deleted: bool = False
+    sequence: Optional[int] = None
+    is_primary: bool = False
+    purpose: Optional[str] = None
 
 ComplaintOut.model_rebuild()
 
@@ -220,9 +226,11 @@ class ReopenRequest(BaseModel):
 class StartSessionRequest(BaseModel):
     channel: str = "WEB_VOICE"
     caller_phone: Optional[str] = None
-    language: str = "en"
+    language: str = "auto"                      # 'auto' = identify the spoken language; 'kn'|'hi'|'en' = the citizen chose it
+    language_hint: Optional[str] = None         # the phone's language, used for prompts until the first utterance is identified
     village_code: Optional[str] = None
     gram_panchayat_id: Optional[str] = None
+    lock_language: bool = False                 # true = the citizen explicitly chose the language; never auto-switch it
 
 class ConversationTurnRequest(BaseModel):
     session_token: str
@@ -233,6 +241,17 @@ class ClarificationSubmitRequest(BaseModel):
     session_token: str
     field_name: str  # village | ward | landmark | category
     value: str = Field(..., max_length=200)
+
+class TtsRequest(BaseModel):
+    session_token: str
+    text: str = Field(..., max_length=2500)
+    language: Optional[str] = None
+
+
+class EditFieldRequest(BaseModel):
+    session_token: str
+    field: str
+
 
 class SessionTokenRequest(BaseModel):
     session_token: str
@@ -269,6 +288,11 @@ class ConversationSessionOut(BaseModel):
     transcript: Optional[str] = None
     needs_review: bool = False
     allowed_actions: List[str] = []
+    language_mode: str = "manual"               # auto | manual
+    language_detected: bool = False
+    speech_segments: List[Dict[str, str]] = []  # [{"language","text"}] spoken one after another (multi-language prompts)
+    turns: List[Dict[str, Any]] = []            # CR#2: the conversation so far, oldest first (last 50): {seq, role, text, language, created_at}
+    photo_count: int = 0                        # S-13 camera: photos attached to this conversation so far
 
 # Telephony IVR Schemas
 class TelephonyInboundRequest(BaseModel):

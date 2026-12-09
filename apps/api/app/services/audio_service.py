@@ -6,12 +6,16 @@ from datetime import datetime, timedelta, timezone
 from typing import Optional, Tuple
 
 from fastapi import HTTPException
-from sqlalchemy import select
+from sqlalchemy import select, func
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
-from app.models.entities import AudioRecording, AudioAccessLog
+from app.models.entities import AudioRecording, AudioAccessLog, Village, Ward, Department, Complaint
+import logging
 from app.providers.ai import transcribe_with_fallback
+from app.providers.audio_prep import analyze_audio
+
+logger = logging.getLogger("GramSetu.Audio")
 
 
 def sniff_audio_type(data: bytes) -> Optional[Tuple[str, str]]:
@@ -54,6 +58,8 @@ class AudioService:
         language: str,
         consent: bool,
         client_upload_id: Optional[str],
+        speech_detected: Optional[bool] = None,
+        voiced_ms: Optional[int] = None,
     ) -> AudioRecording:
         if not consent:
             raise HTTPException(status_code=400, detail="Recording consent is required")
@@ -75,6 +81,7 @@ class AudioService:
         mime, ext = kind
 
         now = datetime.now(timezone.utc)
+        seq = ((await db.execute(select(func.count()).select_from(AudioRecording).where(AudioRecording.session_token == session_token))).scalar() or 0) + 1
         key = f"{now:%Y/%m}/{uuid.uuid4().hex}.{ext}"
         full = _full_path(key)
         os.makedirs(os.path.dirname(full), mode=0o700, exist_ok=True)
@@ -88,6 +95,7 @@ class AudioService:
             mime_type=mime, size_bytes=len(data), sha256=hashlib.sha256(data).hexdigest(),
             duration_seconds=duration_seconds, language=language, consent_given=True, consent_at=now,
             recorded_at=now, transcription_status="PENDING", processing_status="NEW",
+            sequence=seq, speech_detected=speech_detected, voiced_ms=voiced_ms,
             retention_until=now + timedelta(days=settings.DRAFT_AUDIO_RETENTION_DAYS),
         )
         db.add(rec)
@@ -109,14 +117,45 @@ class AudioService:
         return data
 
     @staticmethod
+    async def build_hints(db: AsyncSession) -> list:
+        """Names the citizen is likely to say (villages, wards, departments, recent landmarks) to bias recognition."""
+        out = []
+        for v in (await db.execute(select(Village).where(Village.is_active == True))).scalars().all():
+            out += [x for x in [v.name, v.name_kn, v.name_hi] if x] + list(v.aliases or [])
+        out += [w for (w,) in (await db.execute(select(Ward.ward_name))).all() if w]
+        for d in (await db.execute(select(Department).where(Department.is_active == True))).scalars().all():
+            out += [x for x in [d.name_kn, d.name_hi] if x]
+        recent = (await db.execute(select(Complaint.landmark).where(Complaint.landmark.is_not(None)).order_by(Complaint.created_at.desc()).limit(25))).scalars().all()
+        out += [l for l in recent if l]
+        seen, uniq = set(), []
+        for t in out:
+            t = " ".join(str(t).split())                                   # one line, single spaces, no control characters
+            k = t.casefold()
+            if (2 <= len(t) <= 40 and len(t.split()) <= 4 and k not in seen and not any(ch in t for ch in '"\\{}[]')
+                    and not t.replace(" ", "").isdigit() and k not in ("no landmark", "skip", "none", "nothing", "no")):
+                seen.add(k)
+                uniq.append(t)
+        return uniq
+
+    @staticmethod
     async def transcribe(db: AsyncSession, rec: AudioRecording, language: Optional[str] = None) -> AudioRecording:
         """Failure here never touches the stored audio; status + error are recorded."""
         rec.transcription_status = "PROCESSING"
         rec.transcription_attempts = (rec.transcription_attempts or 0) + 1
         await db.commit()
+        stats = None
         try:
             data = AudioService.read_bytes(rec)
-            res = await transcribe_with_fallback(data, rec.mime_type, language or rec.language or "en")
+            stats = await analyze_audio(data)
+            if stats:
+                logger.info("audio clip %s: %.1f s, mean %.0f dB, peak %.0f dB", rec.id[:8], stats["duration"], stats["mean_db"], stats["max_db"])
+                if stats["max_db"] < settings.STT_MIN_PEAK_DB:          # nothing but silence: do not pay for or trust a transcript
+                    rec.transcription_status = "EMPTY"
+                    rec.transcript_error = f"Recording is silent or too quiet (peak {stats['max_db']:.0f} dB, {stats['duration']:.1f} s)"
+                    await db.commit()
+                    return rec
+            hints = await AudioService.build_hints(db)
+            res = await transcribe_with_fallback(data, rec.mime_type, language or rec.language or "en", hints)
         except HTTPException as e:
             rec.transcription_status, rec.transcript_error = "FAILED", str(e.detail)[:250]
             await db.commit()
@@ -131,10 +170,11 @@ class AudioService:
             rec.transcription_status = "SUCCEEDED"
             rec.transcript_original = res.text.strip()   # raw provider output, kept as-is
             rec.detected_language = res.language
-            rec.transcript_confidence = res.confidence
+            rec.transcript_confidence = res.language_probability if res.language_probability is not None else res.confidence   # language-identification probability
             rec.transcript_error = None
         elif res.error == "EMPTY" or (res.ok and not res.text.strip()):
-            rec.transcription_status, rec.transcript_error = "EMPTY", "No speech detected"
+            detail = f" ({stats['duration']:.1f} s, mean {stats['mean_db']:.0f} dB, peak {stats['max_db']:.0f} dB)" if stats else ""
+            rec.transcription_status, rec.transcript_error = "EMPTY", f"The speech service found no speech{detail}"
         else:
             rec.transcription_status, rec.transcript_error = "FAILED", (res.error or "Unknown")[:250]
         await db.commit()
@@ -179,6 +219,32 @@ class AudioService:
             if ru < now:
                 await AudioService.delete_recording(db, r, {"user_id": None, "role": "SYSTEM"}, None)
                 n += 1
+        return n
+
+    @staticmethod
+    async def pick_primary(db: AsyncSession, session_token: str) -> Optional[AudioRecording]:
+        """The original complaint recording: the first clip of the conversation that contains speech (with a transcript if possible)."""
+        clips = (await db.execute(select(AudioRecording).where(
+            AudioRecording.session_token == session_token, AudioRecording.deleted_at.is_(None),
+            AudioRecording.transcription_status != "EMPTY").order_by(AudioRecording.sequence, AudioRecording.created_at))).scalars().all()
+        clips = [c for c in clips if c.speech_detected is not False]
+        return next((c for c in clips if c.transcription_status == "SUCCEEDED"), clips[0] if clips else None)
+
+    @staticmethod
+    async def link_session_recordings(db: AsyncSession, session_token: str, complaint_id: str) -> int:
+        """Every clip that contains speech belongs to the complaint (answers, corrections), not only the last one.
+        Silent/empty clips stay unlinked drafts. Returns the number linked."""
+        clips = (await db.execute(select(AudioRecording).where(
+            AudioRecording.session_token == session_token, AudioRecording.deleted_at.is_(None),
+            AudioRecording.transcription_status != "EMPTY"))).scalars().all()
+        n = 0
+        for c in clips:
+            if c.speech_detected is False:
+                continue
+            if c.complaint_id in (None, complaint_id):
+                await AudioService.link_to_complaint(db, c, complaint_id)
+                n += 1
+        await db.flush()
         return n
 
     @staticmethod

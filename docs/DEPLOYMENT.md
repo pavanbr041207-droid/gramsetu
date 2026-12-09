@@ -20,8 +20,8 @@ Village-specific QR/links: `https://your-site/?v=<village code>` pre-selects the
 ## 4. Providers
 | Need | Setting |
 |---|---|
-| Speech recognition | `STT_PROVIDER=sarvam` (+`SARVAM_API_KEY`), `STT_FALLBACK_PROVIDER=openai` |
-| Understanding | `LLM_PROVIDER=anthropic` (+`ANTHROPIC_API_KEY`, `ANTHROPIC_LLM_MODEL`) or `openai` |
+| Speech recognition | `STT_PROVIDER=sarvam` (+`SARVAM_API_KEY`), `STT_FALLBACK_PROVIDER=openai`. ffmpeg is required for recordings over 30 s (included in the Docker image) |
+| Understanding | `LLM_PROVIDER=anthropic` (+`ANTHROPIC_API_KEY`), `openai`, `sarvam` (reuses the Sarvam key) or `ollama` (+`OLLAMA_MODEL`) |
 | Server voice | `TTS_PROVIDER=sarvam` |
 Providers are plug-ins in `apps/api/app/providers/ai.py`; adding one is a class with `transcribe()` / `complete_json()`.
 

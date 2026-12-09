@@ -9,6 +9,7 @@ os.environ.update({
     "PRIVATE_AUDIO_DIR": f"{_TMP}/audio", "LOCAL_STORAGE_DIR": f"{_TMP}/media", "BCRYPT_ROUNDS": "4",
     "RATE_LIMIT_ENABLED": "false", "SEED_DEMO_DATA": "true", "SLA_WORKER_ENABLED": "false",
     "STT_PROVIDER": "none", "LLM_PROVIDER": "none", "TELEPHONY_WEBHOOK_SECRET": "",
+    "DETECT_LANGUAGE_FOR_ALL_SESSIONS": "false",   # older tests use a fixed language; the S-13 tests switch this on themselves
 })
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "apps", "api")))
 
@@ -50,6 +51,7 @@ async def client():
 async def login(client, ident="admin", password="Password@123"):
     r = await client.post("/api/v1/auth/login", json={"identifier": ident, "password": password})
     assert r.status_code == 200, r.text
+    client.cookies.clear()   # KI-15: login also sets a session cookie; these tests drive the API with the Authorization header only
     return {"Authorization": f"Bearer {r.json()['access_token']}"}
 
 
@@ -57,12 +59,15 @@ async def login(client, ident="admin", password="Password@123"):
 class FakeSTT(ai.STTProvider):
     name = "fake"
 
-    def __init__(self, text="", ok=True, error=None):
+    def __init__(self, text="", ok=True, error=None, detected="__same__", prob=0.9):
         self.text, self.ok, self.error, self.calls = text, ok, error, 0
+        self.detected, self.prob, self.last_language, self.last_hints = detected, prob, None, None
 
-    async def transcribe(self, audio, mime_type, language):
+    async def transcribe(self, audio, mime_type, language, hints=None):
         self.calls += 1
-        return ai.STTResult(ok=self.ok, text=self.text, language=language, confidence=0.9, provider=self.name, error=self.error)
+        self.last_language, self.last_hints = language, hints
+        lang = (language if language != "auto" else None) if self.detected == "__same__" else self.detected
+        return ai.STTResult(ok=self.ok, text=self.text, language=lang, confidence=self.prob, language_probability=self.prob, provider=self.name, error=self.error)
 
 
 class FakeLLM(ai.LLMProvider):
@@ -70,10 +75,11 @@ class FakeLLM(ai.LLMProvider):
     available = True
 
     def __init__(self, payload=None, raw=None):
-        self.payload, self.raw, self.calls = payload or {}, raw, 0
+        self.payload, self.raw, self.calls, self.last_user, self.last_system = payload or {}, raw, 0, None, None
 
     async def complete_json(self, system, user):
         self.calls += 1
+        self.last_user, self.last_system = user, system
         import json
         return self.raw if self.raw is not None else json.dumps(self.payload)
 

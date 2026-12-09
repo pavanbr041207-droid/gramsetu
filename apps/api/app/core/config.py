@@ -47,10 +47,21 @@ class Settings(BaseSettings):
     STT_PROVIDER: str = "none"       # sarvam | openai | none
     STT_FALLBACK_PROVIDER: str = "none"
     TTS_PROVIDER: str = "browser"    # sarvam | browser (browser = client speechSynthesis)
-    LLM_PROVIDER: str = "none"       # anthropic | openai | none
+    LLM_PROVIDER: str = "none"       # anthropic | openai | sarvam | ollama | none
     SARVAM_API_KEY: str = ""
-    SARVAM_STT_MODEL: str = "saarika:v2.5"
-    SARVAM_TTS_MODEL: str = "bulbul:v2"
+    SARVAM_STT_MODEL: str = "saaras:v4"   # recommended by Sarvam; v4 is required for key terms. saaras:v3 still works, saarika is legacy
+    SARVAM_STT_MODE: str = "transcribe"   # transcribe | codemix | verbatim ... (codemix keeps English words in English; decide with scripts/eval_asr.py)
+    STT_KEYTERMS_MAX: int = 40
+    STT_DENOISE: bool = True              # mild noise reduction on the COPY sent to the speech service (the saved original is never changed)
+    STT_MIN_PEAK_DB: float = -50.0        # a recording whose loudest moment is quieter than this is treated as silence            # place/department names given to the recogniser (v4 only)
+    SARVAM_TTS_MODEL: str = "bulbul:v3"
+    SARVAM_TTS_SPEAKER: str = "shubh"
+    SARVAM_TTS_VOICES: str = ""   # optional comma list that replaces the built-in voice catalogue shown to the admin
+    SARVAM_LLM_MODEL: str = "sarvam-105b"   # sarvam-30b is listed as deprecated by Sarvam
+    OLLAMA_URL: str = "http://localhost:11434"
+    OLLAMA_MODEL: str = ""                 # e.g. qwen2.5:7b  (any model shown by `ollama list`)
+    OLLAMA_TIMEOUT_SECONDS: int = 240
+    STT_CHUNK_SECONDS: int = 25            # Sarvam REST accepts at most 30 s per request
     OPENAI_API_KEY: str = ""
     OPENAI_STT_MODEL: str = "whisper-1"
     OPENAI_LLM_MODEL: str = "gpt-4o-mini"
@@ -60,8 +71,54 @@ class Settings(BaseSettings):
     PROVIDER_TIMEOUT_SECONDS: int = 60
 
     DEFAULT_LANGUAGE: str = "en"
+    AUTO_LANGUAGE_DEFAULT: str = "kn"   # language used for prompts before the first utterance is identified (no phone hint)
+    LANGUAGE_MIN_PROBABILITY: float = 0.6
+    SESSION_IDLE_MINUTES: int = 10        # a paused conversation can be resumed for this long
+    MAX_UNCLEAR_ATTEMPTS: int = 4         # unclear/meaningless attempts before an officer takes over
     SUPPORTED_LANGUAGES: List[str] = ["en", "hi", "kn"]
     TELEPHONY_WEBHOOK_SECRET: str = ""
+    # IVR audio (S-12/KI-26): comma separated host names a telephony provider may serve recordings from, e.g. "api.exotel.com,recordings.exotel.com".
+    # Empty = the server never downloads a recording by URL (the upload endpoint still works).
+    TELEPHONY_RECORDING_HOSTS: str = ""
+    TELEPHONY_MAX_RECORDING_BYTES: int = 10 * 1024 * 1024
+    TELEPHONY_PROVIDER_USER: str = ""       # KI-13: HTTP basic-auth user for downloading recordings (Twilio: account SID, Exotel: API key)
+    TELEPHONY_PROVIDER_PASSWORD: str = ""   # Twilio: auth token, Exotel: API token
+    APPOINTMENTS_PER_DAY: int = 40          # S-10
+    CITIZEN_PHOTO_RETENTION_DAYS: int = 90  # S-08
+    MAX_CITIZEN_PHOTOS_PER_COMPLAINT: int = 3
+
+    # KI-12: citizen messages (SMS / WhatsApp). none = nothing is sent and records say NOT_SENT_NO_PROVIDER.
+    SMS_PROVIDER: str = "none"              # none | twilio | webhook
+    NOTIFY_CHANNELS: str = "sms"            # comma list: sms, whatsapp  (whatsapp needs twilio)
+    SMS_DEFAULT_COUNTRY_CODE: str = "+91"
+    SMS_TIMEOUT_SECONDS: int = 8
+    TWILIO_ACCOUNT_SID: str = ""
+    TWILIO_AUTH_TOKEN: str = ""
+    TWILIO_SMS_FROM: str = ""               # e.g. +1415XXXXXXX or a messaging service sender
+    TWILIO_WHATSAPP_FROM: str = ""          # e.g. whatsapp:+14155238886 (Twilio sandbox)
+    MESSAGING_WEBHOOK_URL: str = ""         # any gateway (MSG91, Fast2SMS ...) behind a small adapter: POST {to, message, template_code, channel}
+    MESSAGING_WEBHOOK_TOKEN: str = ""
+
+    THEME_CACHE_SECONDS: int = 60                   # how long browsers may keep GET /theme/public; 0 = always revalidate (a saved theme shows on the next reload)
+
+    # Capture and language behaviour (owner request, S-13)
+    DETECT_LANGUAGE_FOR_ALL_SESSIONS: bool = True   # the spoken language is identified from the audio even when the page was opened in another language
+    CAPTURE_SILENCE_SECONDS: float = 5.0            # outdoors: stop and send after this much quiet (only background noise)
+    CAPTURE_MAX_SECONDS: int = 120
+    FINISH_WORDS_EXTRA: str = ""                    # extra "I am done" words, comma separated, any language
+    FINISH_CHECK_MAX_BYTES: int = 1_500_000         # the short tail clip used to hear a finish word while recording
+    MAX_SESSION_PHOTOS: int = 3
+
+    # KI-14: shared rate limiting across several server processes. Empty = per-process memory (fine for one server).
+    REDIS_URL: str = ""                     # e.g. redis://localhost:6379/0
+
+    # KI-15: sign-in cookie (HttpOnly) in addition to the Authorization header
+    AUTH_COOKIE_ENABLED: bool = True
+    AUTH_COOKIE_NAME: str = "gs_session"
+
+    # KI-16: duplicate detection by meaning
+    DUPLICATE_THRESHOLD: float = 0.45
+    DUPLICATE_LLM_JUDGE: bool = False       # ask the AI model about borderline pairs (costs one AI call per borderline pair)
 
     # SLA background worker
     SLA_WORKER_ENABLED: bool = True
@@ -72,6 +129,14 @@ class Settings(BaseSettings):
     @property
     def is_production(self) -> bool:
         return self.ENV.lower() == "production"
+
+    @property
+    def telephony_recording_hosts(self) -> List[str]:
+        return [h.strip().lower() for h in self.TELEPHONY_RECORDING_HOSTS.split(",") if h.strip()]
+
+    @property
+    def notify_channels(self) -> List[str]:
+        return [c.strip().lower() for c in self.NOTIFY_CHANNELS.split(",") if c.strip().lower() in ("sms", "whatsapp")]
 
     @property
     def cors_origins(self) -> List[str]:

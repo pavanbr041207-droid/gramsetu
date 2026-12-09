@@ -1,138 +1,103 @@
 'use client';
 
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { Mic, Search, PhoneCall, Shield, Globe, Landmark, ListFilter } from 'lucide-react';
 import { translations } from '../lib/translations';
+import { UI } from '../lib/ui';
+import { getStoredUser } from '../lib/api';
+import { useTheme } from './ThemeProvider';
+import type { Lang } from '../lib/useLang';
 
 interface NavbarProps {
   currentLang: string;
   onLanguageChange: (lang: string) => void;
 }
 
+const LANGS: { code: Lang; label: string }[] = [
+  { code: 'kn', label: 'ಕನ್ನಡ' },
+  { code: 'hi', label: 'हिंदी' },
+  { code: 'en', label: 'English' },
+];
+
 export const Navbar: React.FC<NavbarProps> = ({ currentLang, onLanguageChange }) => {
   const pathname = usePathname();
+  const { theme } = useTheme();
   const t = translations[currentLang] || translations.en;
+  const u = UI[(currentLang as Lang) in UI ? (currentLang as Lang) : 'en'];
+  const [signedIn, setSignedIn] = useState(false);
+  useEffect(() => { setSignedIn(!!getStoredUser()); }, [pathname]);
 
   const navLinks = [
-    { href: '/', label: t.speakComplaint, icon: Mic },
-    { href: '/track', label: t.trackComplaint, icon: Search },
-    { href: '/complaints', label: t.myComplaints, icon: ListFilter },
-    { href: '/ivr', label: t.ivrHelpline, icon: PhoneCall },
-    { href: '/official/dashboard', label: t.officialLogin, icon: Shield },
-  ];
+    { href: '/', label: t.speakComplaint, icon: Mic, show: true },
+    { href: '/track', label: t.trackComplaint, icon: Search, show: theme?.show_track_link !== false },
+    { href: '/complaints', label: t.myComplaints, icon: ListFilter, show: theme?.show_registry_link !== false },
+    { href: '/ivr', label: t.ivrHelpline, icon: PhoneCall, show: theme?.show_ivr_link !== false },
+    // A signed-in official goes straight to the dashboard; everyone else to the login page.
+    { href: signedIn ? '/official/dashboard' : '/official/login', label: signedIn ? u.navDashboard : t.officialLogin, icon: Shield, show: true },
+  ].filter((l) => l.show);
+  const isActive = (href: string) => (href === '/' ? pathname === '/' : href.startsWith('/official') ? pathname.startsWith('/official') : pathname.startsWith(href));
 
   return (
-    <header className="sticky top-0 z-50 bg-white border-b border-emerald-900/10 shadow-xs">
-      {/* Tricolor subtle national bar */}
-      <div className="h-1.5 w-full bg-linear-to-r from-amber-500 via-white to-emerald-600" />
+    <header className="md:sticky md:top-0 z-50 bg-surface border-b-2 border-primary/20 shadow-xs">
+      {/* saffron | white | green stripe */}
+      <div className="flex h-2" aria-hidden="true"><div className="flex-1 bg-accent" /><div className="flex-1 bg-surface" /><div className="flex-1 bg-primary" /></div>
 
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-        <div className="flex items-center justify-between h-18">
-          {/* Logo & Panchayat Identification */}
-          <Link href="/" className="flex items-center gap-3 group">
-            <div className="w-11 h-11 rounded-xl bg-emerald-800 text-amber-400 flex items-center justify-center font-bold text-xl shadow-xs group-hover:scale-105 transition-transform">
-              <Landmark className="w-6 h-6 text-amber-300" />
-            </div>
-            <div>
-              <div className="flex items-center gap-2">
-                <span className="font-extrabold text-2xl tracking-tight text-emerald-950 font-serif">
-                  {t.portalTitle}
-                </span>
-                <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 border border-emerald-300 uppercase tracking-wider">
-                  Gram Panchayat
-                </span>
-              </div>
-              <p className="text-xs text-gray-500 hidden sm:block max-w-sm truncate">
-                {t.portalSubtitle}
-              </p>
-            </div>
+        <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 py-3">
+          <Link href="/" className="flex items-center gap-3 min-h-12">
+            <span className="w-12 h-12 rounded-gs bg-primary text-primary-ink flex items-center justify-center shrink-0">
+              <Landmark className="w-7 h-7" aria-hidden="true" />
+            </span>
+            <span className="block">
+              <span className="flex flex-wrap items-center gap-2">
+                <span className="font-extrabold text-2xl tracking-tight text-primary">{t.portalTitle}</span>
+                <span className="text-xs font-bold px-2 py-0.5 rounded-full bg-accent text-ink border border-ink/30">{u.gpLabel}</span>
+              </span>
+              <span className="text-sm text-ink/80 hidden sm:block max-w-sm truncate">{t.portalSubtitle}</span>
+            </span>
           </Link>
 
-          {/* Navigation items */}
-          <nav className="hidden md:flex items-center gap-1">
+          <nav aria-label="Main" className="hidden md:flex items-center gap-1">
             {navLinks.map((item) => {
               const Icon = item.icon;
-              const isActive = pathname === item.href;
+              const active = isActive(item.href);
               return (
-                <Link
-                  key={item.href}
-                  href={item.href}
-                  className={`flex items-center gap-2 px-3.5 py-2 rounded-lg text-sm font-medium transition-all ${
-                    isActive
-                      ? 'bg-emerald-800 text-white shadow-xs'
-                      : 'text-gray-700 hover:text-emerald-900 hover:bg-emerald-50'
-                  }`}
-                >
-                  <Icon className={`w-4 h-4 ${isActive ? 'text-amber-300' : 'text-gray-500'}`} />
-                  {item.label}
+                <Link key={item.href} href={item.href} aria-current={active ? 'page' : undefined}
+                  className={`flex items-center gap-2 min-h-12 px-3 rounded-gs text-base font-semibold ${active ? 'bg-primary text-primary-ink' : 'text-ink hover:bg-accent/40'}`}>
+                  <Icon className="w-5 h-5" aria-hidden="true" />{item.label}
                 </Link>
               );
             })}
           </nav>
 
-          {/* Language Selector */}
-          <div className="flex items-center gap-2">
-            <div className="flex items-center bg-gray-100 border border-gray-300 rounded-lg p-0.5 shadow-2xs">
-              <Globe className="w-4 h-4 text-gray-500 ml-2 mr-1" />
-              <button
-                type="button"
-                onClick={() => onLanguageChange('en')}
-                className={`px-2 py-1 text-xs font-semibold rounded-md transition-all ${
-                  currentLang === 'en'
-                    ? 'bg-emerald-800 text-white shadow-2xs'
-                    : 'text-gray-700 hover:text-gray-900'
-                }`}
-              >
-                English
+          <div role="group" aria-label={u.chooseLanguage} className="flex items-center w-full sm:w-auto rounded-gs border-2 border-primary overflow-hidden">
+            <Globe className="w-5 h-5 mx-2 text-primary shrink-0" aria-hidden="true" />
+            {LANGS.map((l) => (
+              <button key={l.code} type="button" lang={l.code} onClick={() => onLanguageChange(l.code)} aria-pressed={currentLang === l.code}
+                className={`flex-1 sm:flex-none min-h-12 min-w-12 px-3 text-base font-bold ${currentLang === l.code ? 'bg-primary text-primary-ink' : 'bg-surface text-primary'}`}>
+                {currentLang === l.code && <span aria-hidden="true">✓ </span>}{l.label}
               </button>
-              <button
-                type="button"
-                onClick={() => onLanguageChange('hi')}
-                className={`px-2 py-1 text-xs font-semibold rounded-md transition-all ${
-                  currentLang === 'hi'
-                    ? 'bg-emerald-800 text-white shadow-2xs'
-                    : 'text-gray-700 hover:text-gray-900'
-                }`}
-              >
-                हिंदी
-              </button>
-              <button
-                type="button"
-                onClick={() => onLanguageChange('kn')}
-                className={`px-2 py-1 text-xs font-semibold rounded-md transition-all ${
-                  currentLang === 'kn'
-                    ? 'bg-emerald-800 text-white shadow-2xs'
-                    : 'text-gray-700 hover:text-gray-900'
-                }`}
-              >
-                ಕನ್ನಡ
-              </button>
-            </div>
+            ))}
           </div>
         </div>
       </div>
 
-      {/* Mobile Bar */}
-      <div className="md:hidden border-t border-gray-100 px-2 py-2 flex items-center justify-around bg-gray-50">
+      {/* phone: icon bar */}
+      <nav aria-label="Main" className="md:hidden border-t border-ink/10 bg-background grid" style={{ gridTemplateColumns: `repeat(${navLinks.length}, minmax(0, 1fr))` }}>
         {navLinks.map((item) => {
           const Icon = item.icon;
-          const isActive = pathname === item.href;
+          const active = isActive(item.href);
           return (
-            <Link
-              key={item.href}
-              href={item.href}
-              className={`flex flex-col items-center gap-1 py-1 px-2 rounded-md text-[11px] font-medium ${
-                isActive ? 'text-emerald-900 font-bold' : 'text-gray-600'
-              }`}
-            >
-              <Icon className={`w-5 h-5 ${isActive ? 'text-emerald-800' : 'text-gray-500'}`} />
-              <span className="truncate max-w-[65px]">{item.label}</span>
+            <Link key={item.href} href={item.href} aria-current={active ? 'page' : undefined}
+              className={`flex flex-col items-center justify-center gap-1 min-h-14 px-1 py-1 text-[13px] leading-tight text-center ${active ? 'text-primary font-bold border-t-4 border-primary' : 'text-ink border-t-4 border-transparent'}`}>
+              <Icon className="w-6 h-6" aria-hidden="true" />
+              <span className="break-words">{item.label}</span>
             </Link>
           );
         })}
-      </div>
+      </nav>
     </header>
   );
 };

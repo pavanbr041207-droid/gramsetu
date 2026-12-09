@@ -2,6 +2,7 @@ import hashlib
 import os
 from sqlalchemy import select
 from conftest import FakeSTT, FakeLLM, WEBM, login
+from helpers import confirm_by_voice, complete_contact, say
 from app.providers import ai
 from app.core.database import AsyncSessionLocal
 from app.core.config import settings
@@ -77,14 +78,24 @@ async def test_upload_retry_is_idempotent(client):
     assert len(await audio_rows()) == 1
 
 
-async def test_stt_failure_keeps_audio_and_never_invents_text(client):
-    ai.set_stt_chain([FakeSTT(ok=False, error="TimeoutException")])
+async def test_service_failure_files_the_recording_for_an_officer_and_says_so(client):
+    stt = FakeSTT(ok=False, error="SARVAM_API_KEY missing")          # not fixable by speaking again
+    ai.set_stt_chain([stt])
     s = await new_session(client)
     r = (await upload(client, s["session_token"])).json()
-    assert r["current_state"] == "TRANSCRIPTION_FAILED" and r["transcription_status"] == "FAILED"
-    assert not r["collected_data"].get("cleaned_description")
-    assert set(r["allowed_actions"]) >= {"retry", "type_text", "submit_for_review", "rerecord"}
+    assert stt.calls == 1                                              # no pointless retry for a permanent fault
+    assert r["current_state"] == "SUCCESS" and r["needs_review"] is True and r["ticket_id"]
+    assert "not working" in r["system_response"].lower() and "saved" in r["system_response"].lower()      # honest wording, not "I could not hear you"
+    assert not r["collected_data"].get("cleaned_description")          # nothing invented
     assert len(await audio_rows()) == 1
+
+
+async def test_temporary_service_fault_is_retried_once_before_filing(client):
+    stt = FakeSTT(ok=False, error="ConnectTimeout")
+    ai.set_stt_chain([stt])
+    s = await new_session(client)
+    r = (await upload(client, s["session_token"])).json()
+    assert stt.calls == 2 and r["current_state"] == "SUCCESS" and r["needs_review"] is True
 
 
 async def test_no_provider_configured_is_explicit_failure_not_mock(client):
@@ -93,14 +104,12 @@ async def test_no_provider_configured_is_explicit_failure_not_mock(client):
     assert r["transcription_status"] == "FAILED" and r["transcript"] is None
 
 
-async def test_retry_with_alternative_provider_continues_flow(client):
-    ai.set_stt_chain([FakeSTT(ok=False, error="x")])
+async def test_second_provider_takes_over_inside_one_upload(client):
     good_llm()
+    ai.set_stt_chain([FakeSTT(ok=False, error="down"), FakeSTT(SCHOOL)])   # fallback provider chain
     s = await new_session(client)
-    await upload(client, s["session_token"])
-    ai.set_stt_chain([FakeSTT(ok=False, error="x"), FakeSTT(SCHOOL)])   # fallback provider chain
-    r = (await client.post(f"{API}/audio/retry", json={"session_token": s["session_token"]})).json()
-    assert r["transcription_status"] == "SUCCEEDED" and r["collected_data"]["category"] == "DRAINAGE_SEWAGE"
+    r = (await upload(client, s["session_token"])).json()
+    assert r["transcription_status"] == "SUCCEEDED" and r["collected_data"]["category"] == "DRAINAGE_SEWAGE" and r["complaint_id"] is None
 
 
 async def test_empty_speech_detected(client):
@@ -130,33 +139,42 @@ async def test_full_voice_flow_readback_confirm_and_audio_linked(client):
     ai.set_stt_chain([FakeSTT(SCHOOL)])
     good_llm()
     s = await new_session(client)
-    r = (await upload(client, s["session_token"])).json()
+    tok = s["session_token"]
+    r = (await upload(client, tok)).json()
+    assert r["missing_fields"] == ["name"]                                   # department/village/landmark were understood: only contact is asked
+    r = await say(client, tok, "my name is Asha")
+    assert r["missing_fields"] == ["phone"]
+    r = await say(client, tok, "nine zero zero zero zero one one one one one")
+    assert r["missing_fields"] == ["phone_confirm"] and "9 0 0 0 0 1 1 1 1 1" in r["system_response"]   # digits read back
+    r = await say(client, tok, "yes")
     assert r["current_state"] == "CONFIRMATION"
     assert "Government School" in r["system_response"] and "Belur" in r["system_response"]      # read-back text
-    r = (await client.post(f"{API}/confirm", json={"session_token": s["session_token"]})).json()
-    assert r["missing_fields"] == ["contact"] and r["complaint_id"] is None                      # contact needed
-    r = (await client.post(f"{API}/confirm", json={"session_token": s["session_token"], "citizen_name": "Asha", "citizen_phone": "+91 90000 11111"})).json()
+    assert "Sanitation" in r["system_response"] and "register it" in r["system_response"]       # AI-chosen department announced
+    assert r["complaint_id"] is None                                                             # nothing registered yet
+    r = await say(client, tok, "yes")                                                            # spoken yes registers it
     assert r["current_state"] == "SUCCESS" and r["ticket_id"].startswith("GS-")
-    again = (await client.post(f"{API}/confirm", json={"session_token": s["session_token"]})).json()
+    again = (await client.post(f"{API}/confirm", json={"session_token": tok})).json()
     assert again["ticket_id"] == r["ticket_id"]                                                  # idempotent
     async with AsyncSessionLocal() as db:
         c = (await db.execute(select(Complaint).where(Complaint.ticket_id == r["ticket_id"]))).scalars().first()
         rec = (await audio_rows())[0]
         assert c.audio_id == rec.id and rec.complaint_id == c.id
         assert c.original_transcript == SCHOOL and c.ai_summary and c.confirmed_by_citizen_at
-        assert c.citizen_phone == "9000011111" and c.assigned_employee_id            # routed to sanitation officer
+        assert c.citizen_phone == "9000011111" and c.citizen_name == "Asha" and c.assigned_employee_id   # routed automatically
 
 
-async def test_spoken_yes_confirms_when_contact_known(client):
+async def test_no_registration_until_the_citizen_says_yes(client):
     ai.set_stt_chain([FakeSTT(SCHOOL)])
     good_llm()
     s = await new_session(client)
-    await upload(client, s["session_token"])
-    r = (await client.post(f"{API}/confirm", json={"session_token": s["session_token"]})).json()      # asks for contact
-    await client.post(f"{API}/edit", json={"session_token": s["session_token"], "description": "Drainage water overflows near the Government School."})
-    # contact captured with a failed confirm? store via confirm payload without success is impossible -> supply and say yes
-    r = (await client.post(f"{API}/confirm", json={"session_token": s["session_token"], "citizen_name": "Asha", "citizen_phone": "9000011111"})).json()
-    assert r["current_state"] == "SUCCESS"
+    tok = s["session_token"]
+    r = (await upload(client, tok)).json()
+    r = await complete_contact(client, tok, r)
+    assert r["current_state"] == "CONFIRMATION" and r["complaint_id"] is None
+    r = await say(client, tok, "no")                                                             # 'no' is not a cancel: it asks what to change
+    assert r["current_state"] == "CONFIRMATION" and r["complaint_id"] is None and "change" in r["system_response"].lower()
+    r = await say(client, tok, "maybe")                                                          # unclear answers never register
+    assert r["complaint_id"] is None
 
 
 async def test_edit_description_is_citizen_authored_and_ai_summary_kept(client):
@@ -192,15 +210,11 @@ async def test_cancel_keeps_recording_but_creates_no_complaint(client):
 
 async def test_transcription_failed_submit_for_review_preserves_audio_end_to_end(client):
     s = await new_session(client, "kn")
-    await upload(client, s["session_token"])                      # no STT: FAILED
-    r = (await client.post(f"{API}/submit-for-review", json={"session_token": s["session_token"], "citizen_name": "Ravi", "citizen_phone": "9000022222"})).json()
-    assert r["missing_fields"] == ["village"]                     # never guesses the village
-    await client.post(f"{API}/clarify", json={"session_token": s["session_token"], "field_name": "village", "value": "BEL"})
-    r = (await client.post(f"{API}/submit-for-review", json={"session_token": s["session_token"], "citizen_name": "Ravi", "citizen_phone": "9000022222"})).json()
-    assert r["current_state"] == "SUCCESS" and r["needs_review"] is True
+    r = (await upload(client, s["session_token"])).json()          # no STT provider: filed automatically, village unknown (several villages)
+    assert r["current_state"] == "SUCCESS" and r["needs_review"] is True and "ಸುರಕ್ಷಿತ" in r["system_response"]
     async with AsyncSessionLocal() as db:
         c = (await db.execute(select(Complaint).where(Complaint.ticket_id == r["ticket_id"]))).scalars().first()
-        assert c.status == "PENDING_VERIFICATION" and c.needs_review and c.assigned_employee_id is None
+        assert c.status == "PENDING_VERIFICATION" and c.needs_review and c.assigned_employee_id is None and c.village_id is None
         assert c.original_transcript is None and "ಧ್ವನಿ" in c.clean_description          # neutral label, no invented complaint
         assert c.audio_id
 
@@ -217,7 +231,8 @@ async def test_transcription_failed_submit_for_review_preserves_audio_end_to_end
 
     # officer reviews: listens, corrects, releases to routing
     done = await client.post(f"/api/v1/complaints/{c.id}/review", headers=admin, json={
-        "category": "DRAINAGE_SEWAGE", "clean_description": "Drain blocked near the temple.", "transcript_verified": "drain blocked near temple",
+        "category": "DRAINAGE_SEWAGE", "village_id": next(v for v in (await client.get(f"/api/v1/admin/villages", headers=admin)).json() if v["code"] == "BEL")["id"],
+        "clean_description": "Drain blocked near the temple.", "transcript_verified": "drain blocked near temple",
         "notes": "Listened to recording"})
     assert done.status_code == 200, done.text
     d = done.json()
@@ -231,8 +246,8 @@ async def test_audio_access_requires_auth_and_assignment_and_is_logged(client):
     ai.set_stt_chain([FakeSTT(SCHOOL)])
     good_llm()
     s = await new_session(client)
-    await upload(client, s["session_token"])
-    r = (await client.post(f"{API}/confirm", json={"session_token": s["session_token"], "citizen_name": "Asha", "citizen_phone": "9000011111"})).json()
+    r = (await upload(client, s["session_token"])).json()
+    r = await confirm_by_voice(client, s["session_token"], r)
     audio_id = (await audio_rows())[0].id
     assert (await client.get(f"/api/v1/audio/{audio_id}/stream")).status_code == 401                 # no public access
     async with AsyncSessionLocal() as db:
@@ -252,8 +267,8 @@ async def test_admin_can_delete_audio_with_secure_removal_and_log(client):
     ai.set_stt_chain([FakeSTT(SCHOOL)])
     good_llm()
     s = await new_session(client)
-    await upload(client, s["session_token"])
-    await client.post(f"{API}/confirm", json={"session_token": s["session_token"], "citizen_name": "Asha", "citizen_phone": "9000011111"})
+    r = (await upload(client, s["session_token"])).json()
+    await confirm_by_voice(client, s["session_token"], r)
     rec = (await audio_rows())[0]
     path = os.path.join(os.path.abspath(settings.PRIVATE_AUDIO_DIR), rec.storage_key)
     admin = await login(client, "admin")

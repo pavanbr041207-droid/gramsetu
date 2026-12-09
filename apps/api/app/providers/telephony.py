@@ -11,19 +11,18 @@ class MockTelephonyProvider(TelephonyProvider):
         gather_speech: bool = True, 
         finish_call: bool = False,
         action_url: str = "/api/v1/telephony/recording",
-        language: str = "en"
+        language: str = "en",
+        segments: Optional[list] = None,
+        timeout_seconds: int = 5
     ) -> Dict[str, Any]:
         """
         Produces standard telephony IVR instruction payload (compatible with Twilio TwiML / Exotel JSON).
         """
         actions = []
-        # Speak greeting / instruction
-        actions.append({
-            "action": "say",
-            "text": prompt,
-            "language": "hi-IN" if language == "hi" else ("kn-IN" if language == "kn" else "en-IN"),
-            "voice": "Polly.Aditi"
-        })
+        code = lambda l: "hi-IN" if l == "hi" else ("kn-IN" if l == "kn" else "en-IN")
+        # Speak greeting / instruction (S-13: one <Say> per language when the prompt is given in several languages)
+        for seg in (segments or [{"language": language, "text": prompt}]):
+            actions.append({"action": "say", "text": seg["text"], "language": code(seg["language"]), "voice": "Polly.Aditi"})
 
         if finish_call:
             actions.append({"action": "hangup"})
@@ -31,7 +30,7 @@ class MockTelephonyProvider(TelephonyProvider):
             actions.append({
                 "action": "record",
                 "max_duration_seconds": 60,
-                "timeout_seconds": 5,
+                "timeout_seconds": timeout_seconds,
                 "transcribe": True,
                 "action_url": action_url,
                 "finish_on_key": "#"

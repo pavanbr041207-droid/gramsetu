@@ -183,8 +183,11 @@ async def test_invalid_citizen_phone_and_village_rejected(client):
     await client.post("/api/v1/conversation/clarify", json={"session_token": tok, "field_name": "landmark", "value": "__skip__"})
     r = (await client.post("/api/v1/conversation/clarify", json={"session_token": tok, "field_name": "village", "value": "Atlantis"})).json()
     assert r["collected_data"]["village_name"] == "Belur"          # invalid village ignored, valid kept
-    bad = await client.post("/api/v1/conversation/confirm", json={"session_token": tok, "citizen_name": "Asha", "citizen_phone": "12345"})
-    assert bad.json()["missing_fields"] == ["contact"] and bad.json()["complaint_id"] is None
+    r = (await client.post("/api/v1/conversation/clarify", json={"session_token": tok, "field_name": "name", "value": "Asha"})).json()
+    bad = (await client.post("/api/v1/conversation/clarify", json={"session_token": tok, "field_name": "phone", "value": "12345"})).json()
+    assert bad["missing_fields"] == ["phone"] and "citizen_phone" not in bad["collected_data"]     # typed bad number refused
+    early = await client.post("/api/v1/conversation/confirm", json={"session_token": tok, "citizen_name": "Asha", "citizen_phone": "9000011111"})
+    assert early.status_code == 409                                  # cannot confirm before the read-back
 
 
 # ---------------------------------------------------------------- production configuration

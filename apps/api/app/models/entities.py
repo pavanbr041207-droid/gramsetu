@@ -1,6 +1,6 @@
 import uuid
 from datetime import datetime, timezone
-from sqlalchemy import Column, String, Integer, Float, Boolean, DateTime, ForeignKey, Text, JSON
+from sqlalchemy import Column, String, Integer, Float, Boolean, DateTime, Date, ForeignKey, Text, JSON, UniqueConstraint
 from sqlalchemy.orm import relationship
 from app.core.database import Base
 
@@ -14,7 +14,8 @@ class User(Base):
     username = Column(String(50), unique=True, index=True, nullable=False)
     full_name = Column(String(100), nullable=False)
     phone = Column(String(20), index=True, nullable=True)
-    role = Column(String(30), index=True, nullable=False)  # CITIZEN, EMPLOYEE, SUPERVISOR, PANCHAYAT_ADMIN, SYSTEM_ADMIN
+    role = Column(String(30), index=True, nullable=False)  # CITIZEN, EMPLOYEE, SUPERVISOR, PANCHAYAT_ADMIN, SYSTEM_ADMIN, TALUK_OFFICER
+    taluk = Column(String(100), nullable=True, index=True)  # S-11: jurisdiction of a TALUK_OFFICER (matches Village.taluk / GramPanchayat.taluk)
     hashed_password = Column(String(200), nullable=False)
     is_active = Column(Boolean, default=True)
     failed_attempts = Column(Integer, default=0, nullable=False, server_default="0")
@@ -68,6 +69,9 @@ class Department(Base):
     description = Column(String(255), nullable=True)
     contact_email = Column(String(100), nullable=True)
     is_active = Column(Boolean, default=True)
+    name_kn = Column(String(100), nullable=True)        # spoken to the citizen in Kannada
+    name_hi = Column(String(100), nullable=True)        # spoken to the citizen in Hindi
+    responsibilities = Column(Text, nullable=True)      # what this department handles; given to the AI for classification
 
     employees = relationship("Employee", back_populates="department")
     complaints = relationship("Complaint", back_populates="department")
@@ -94,7 +98,7 @@ class Complaint(Base):
     ticket_id = Column(String(30), unique=True, index=True, nullable=False)  # e.g. "GS-2026-0001"
     citizen_id = Column(String(36), ForeignKey("users.id"), nullable=True)
     citizen_name = Column(String(100), nullable=False)
-    citizen_phone = Column(String(20), index=True, nullable=False)
+    citizen_phone = Column(String(20), index=True, nullable=True)  # may be absent when the citizen could not give a number by voice
     channel = Column(String(30), default="WEB_VOICE")  # WEB_VOICE, IVR_TELEPHONE, MANUAL_WEB, SMS
     
     # Categories: WATER_SUPPLY, DRAINAGE_SEWAGE, ROADS, STREET_LIGHTING, WASTE_MANAGEMENT, PUBLIC_HEALTH_SANITATION, PUBLIC_ASSETS, OTHER
@@ -103,7 +107,7 @@ class Complaint(Base):
     original_transcript = Column(Text, nullable=True)
     language = Column(String(10), default="en")
 
-    village_id = Column(String(36), ForeignKey("villages.id"), index=True, nullable=False)
+    village_id = Column(String(36), ForeignKey("villages.id"), index=True, nullable=True)  # null only while PENDING_VERIFICATION (officer sets it)
     ward_id = Column(String(36), ForeignKey("wards.id"), nullable=True)
     landmark = Column(String(200), nullable=True)
     latitude = Column(Float, nullable=True)
@@ -178,6 +182,7 @@ class Attachment(Base):
     attachment_type = Column(String(50), default="CITIZEN_PHOTO") # CITIZEN_PHOTO, RESOLUTION_EVIDENCE, VOICE_RECORDING
     uploaded_by_id = Column(String(36), nullable=True)
     uploaded_by_role = Column(String(30), nullable=True)
+    retention_until = Column(DateTime, nullable=True)   # S-08: citizen photos are deleted after this date (90 days by default)
     created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
 
     complaint = relationship("Complaint", back_populates="attachments")
@@ -218,6 +223,7 @@ class ConversationMessage(Base):
     audio_url = Column(String(500), nullable=True)
     intent = Column(String(50), nullable=True)
     confidence = Column(Float, nullable=True)
+    language = Column(String(5), nullable=True)   # CR#2: language of this turn (kn | hi | en)
     created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
 
     session = relationship("ConversationSession", back_populates="messages")
@@ -274,6 +280,7 @@ class GramPanchayat(Base):
     contact_email = Column(String(120), nullable=True)
     office_address = Column(String(255), nullable=True)
     available_languages = Column(JSON, nullable=True)  # e.g. ["kn","hi","en"]
+    tts_voice = Column(String(40), nullable=True)      # S-13: voice of the talking assistant chosen by the admin (None = server default)
     is_active = Column(Boolean, default=True, nullable=False, server_default="1")
     created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
     updated_at = Column(DateTime, default=lambda: datetime.now(timezone.utc), onupdate=lambda: datetime.now(timezone.utc))
@@ -323,6 +330,10 @@ class AudioRecording(Base):
     transcript_verified = Column(Text, nullable=True)       # corrected / citizen-verified text
     transcript_error = Column(String(255), nullable=True)
     transcription_attempts = Column(Integer, default=0, nullable=False, server_default="0")
+    sequence = Column(Integer, nullable=True)            # order of the clip within its conversation (1 = first)
+    speech_detected = Column(Boolean, nullable=True)     # browser voice-activity flag; False = silence/accidental
+    voiced_ms = Column(Integer, nullable=True)           # how long speech was detected in the browser
+    purpose = Column(String(30), nullable=True)          # what this clip was: problem, problem_corrected, landmark, name, phone, ...
     retention_until = Column(DateTime, nullable=True)
     deleted_at = Column(DateTime, nullable=True)
     created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
@@ -390,4 +401,76 @@ class ComplaintDuplicateLink(Base):
     status = Column(String(20), default="SUGGESTED", index=True)  # SUGGESTED, LINKED, DISMISSED
     reviewed_by_id = Column(String(36), nullable=True)
     reviewed_at = Column(DateTime, nullable=True)
+    created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
+
+
+class BlockedWord(Base):
+    """Abusive/unwanted words removed from the spoken, cleaned complaint text (never from the original transcript or audio)."""
+    __tablename__ = "blocked_words"
+
+    id = Column(String(36), primary_key=True, default=generate_uuid)
+    word = Column(String(60), nullable=False, index=True)
+    language = Column(String(5), nullable=False, default="any")  # kn | hi | en | any
+    is_active = Column(Boolean, default=True, nullable=False, server_default="1")
+    created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
+
+
+class ComplaintTranslation(Base):
+    """S-06: cached translation of a complaint for officials. The original text is never replaced."""
+    __tablename__ = "complaint_translations"
+    __table_args__ = (UniqueConstraint("complaint_id", "target_language", name="uq_translation_complaint_lang"),)
+
+    id = Column(String(36), primary_key=True, default=generate_uuid)
+    complaint_id = Column(String(36), ForeignKey("complaints.id"), index=True, nullable=False)
+    target_language = Column(String(5), nullable=False)          # kn | hi | en
+    description = Column(Text, nullable=True)                    # translation of clean_description
+    transcript = Column(Text, nullable=True)                     # translation of original_transcript (when there is one)
+    provider = Column(String(40), nullable=True)
+    created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
+
+
+class Appointment(Base):
+    """S-10: a citizen meets an officer. serial_number is unique per day (see appointment_service)."""
+    __tablename__ = "appointments"
+    __table_args__ = (UniqueConstraint("appointment_date", "serial_number", name="uq_appointment_day_serial"),)
+
+    id = Column(String(36), primary_key=True, default=generate_uuid)
+    appointment_date = Column(Date, nullable=False, index=True)
+    serial_number = Column(Integer, nullable=False)              # 1, 2, 3 ... within the day
+    citizen_name = Column(String(100), nullable=False)
+    citizen_phone = Column(String(20), nullable=False, index=True)
+    complaint_id = Column(String(36), ForeignKey("complaints.id"), nullable=True, index=True)
+    employee_id = Column(String(36), ForeignKey("employees.id"), nullable=True, index=True)
+    purpose = Column(Text, nullable=False)
+    # REQUESTED -> CONFIRMED -> COMPLETED | CANCELLED ; FORWARDED = employee sent it to the administrator's desk
+    status = Column(String(20), default="REQUESTED", nullable=False, index=True)
+    forwarded_reason = Column(String(500), nullable=True)
+    forwarded_by_id = Column(String(36), nullable=True)
+    forwarded_at = Column(DateTime, nullable=True)
+    admin_note = Column(String(500), nullable=True)
+    created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
+    updated_at = Column(DateTime, default=lambda: datetime.now(timezone.utc), onupdate=lambda: datetime.now(timezone.utc))
+
+
+class PanchayatTheme(Base):
+    """CR#1: admin-controlled look of the citizen site. One row per Panchayat."""
+    __tablename__ = "panchayat_themes"
+
+    id = Column(String(36), primary_key=True, default=generate_uuid)
+    panchayat_id = Column(String(36), ForeignKey("gram_panchayats.id"), unique=True, index=True, nullable=False)
+    data = Column(JSON, nullable=False)                 # the validated public fields
+    version = Column(Integer, default=1, nullable=False)
+    updated_by = Column(String(100), nullable=True)     # shown to admins only
+    updated_at = Column(DateTime, default=lambda: datetime.now(timezone.utc), onupdate=lambda: datetime.now(timezone.utc))
+
+
+class ThemeHistory(Base):
+    __tablename__ = "panchayat_theme_history"
+
+    id = Column(String(36), primary_key=True, default=generate_uuid)
+    panchayat_id = Column(String(36), index=True, nullable=False)
+    version = Column(Integer, nullable=False)
+    updated_by = Column(String(100), nullable=True)
+    changed_fields = Column(JSON, nullable=False)       # field names only, never the values
+    action = Column(String(10), default="SAVE", nullable=False)   # SAVE | RESET
     created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
