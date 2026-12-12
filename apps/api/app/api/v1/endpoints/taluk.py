@@ -55,8 +55,10 @@ async def taluk_summary(taluk: Optional[str] = Query(None, max_length=100), user
             d["total"] += 1
             d["resolved"] += 1 if c.status in ("RESOLVED", "CLOSED") else 0
     finished = [c for c in rows if c.status in ("RESOLVED", "CLOSED")]
-    panchayats = (await db.execute(select(GramPanchayat).join(Village, Village.gram_panchayat_id == GramPanchayat.id, isouter=True)
-                                   .where(taluk_condition(t)).distinct())).scalars().all()
+    # PostgreSQL cannot DISTINCT a row that holds a JSON column, so pick the ids first (works on SQLite and PostgreSQL)
+    gp_ids = (select(GramPanchayat.id).join(Village, Village.gram_panchayat_id == GramPanchayat.id, isouter=True)
+              .where(taluk_condition(t)))
+    panchayats = (await db.execute(select(GramPanchayat).where(GramPanchayat.id.in_(gp_ids)))).scalars().all()
     return {
         "taluk": t, "total": len(rows), "open": len(rows) - len(finished), "resolved_or_closed": len(finished),
         "overdue": sum(1 for c in rows if sla_service.is_breached(c.sla_deadline, c.status)),
