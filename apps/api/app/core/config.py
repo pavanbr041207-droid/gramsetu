@@ -1,5 +1,6 @@
 import os
 import secrets
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 from typing import List, Optional
 from pydantic import field_validator
 from pydantic_settings import BaseSettings
@@ -123,6 +124,28 @@ class Settings(BaseSettings):
     # SLA background worker
     SLA_WORKER_ENABLED: bool = True
     SLA_WORKER_INTERVAL_SECONDS: int = 300
+
+    @field_validator("DATABASE_URL")
+    @classmethod
+    def _normalise_database_url(cls, v: str) -> str:
+        """Accept the URL exactly as Neon/Render/Heroku show it: postgres:// or postgresql:// become the async driver,
+        and sslmode=... becomes ssl=... (asyncpg does not know sslmode; libpq-only options are dropped)."""
+        v = (v or "").strip()
+        for old in ("postgres://", "postgresql://"):
+            if v.startswith(old):
+                v = "postgresql+asyncpg://" + v[len(old):]
+        if v.startswith("postgresql+asyncpg://"):
+            parts = urlsplit(v)
+            query = []
+            for key, val in parse_qsl(parts.query, keep_blank_values=True):
+                if key == "sslmode":
+                    query.append(("ssl", val))
+                elif key in ("channel_binding", "options", "target_session_attrs"):
+                    continue
+                else:
+                    query.append((key, val))
+            v = urlunsplit(parts._replace(query=urlencode(query)))
+        return v
 
     model_config = {"env_file": ".env", "extra": "ignore"}
 
