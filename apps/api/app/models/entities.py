@@ -1,8 +1,22 @@
 import uuid
 from datetime import datetime, timezone
-from sqlalchemy import Column, String, Integer, Float, Boolean, DateTime, Date, ForeignKey, Text, JSON, UniqueConstraint
+from sqlalchemy import Column, String, Integer, Float, Boolean, DateTime as _SADateTime, Date, ForeignKey, Text, JSON, UniqueConstraint
 from sqlalchemy.orm import relationship
+from sqlalchemy.types import TypeDecorator
 from app.core.database import Base
+
+
+class DateTime(TypeDecorator):
+    """Timestamp stored as naive UTC. The code creates timezone-aware UTC datetimes; SQLite accepts them but PostgreSQL
+    (asyncpg) rejects an aware value for a TIMESTAMP WITHOUT TIME ZONE column, so convert to naive UTC on the way in.
+    Values read back stay naive UTC, exactly as before on SQLite."""
+    impl = _SADateTime
+    cache_ok = True
+
+    def process_bind_param(self, value, dialect):
+        if isinstance(value, datetime) and value.tzinfo is not None:
+            value = value.astimezone(timezone.utc).replace(tzinfo=None)
+        return value
 
 def generate_uuid() -> str:
     return str(uuid.uuid4())
