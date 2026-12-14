@@ -32,3 +32,15 @@ A taluk is NOT a separate table. It is the `taluk` text of a village or Gram Pan
 
 ## D-17 (S-12): Speech failures are diagnosed by the server
 `GET /admin/diagnostics` reports provider settings, whether a key is set (never the key) and the last 24 hours of transcription errors with plain-language hints. Reason: the owner lost time to a missing `SARVAM_API_KEY` that looked like an audio fault.
+
+## D-23 (2026-12): Free demo hosting on Vercel + Render + Neon
+Front end on Vercel Hobby (root `apps/web`), backend on Render free (Docker, `render.yaml`), database on Neon free PostgreSQL. Reason: no cost and no card for a college submission. Consequences: KI-32 to KI-34. Not suitable for real citizens (no persistent audio storage, sleeps when idle). The Vercel "multi-service" import is not used; the backend is not hosted on Vercel.
+
+## D-24 (2026-12): Timestamps are stored as naive UTC
+A `DateTime` type decorator converts timezone-aware values to naive UTC before saving, instead of changing 38 columns and writing a migration. Reason: PostgreSQL (asyncpg) rejects aware values for `TIMESTAMP WITHOUT TIME ZONE`. Values read back stay naive UTC, as on SQLite.
+
+## D-25 (2026-12): Demo spoken replies use the browser voice
+`TTS_PROVIDER=browser` on the deployment so spoken replies cost nothing; Sarvam is used only for speech recognition and understanding. Switch to `sarvam` to use the chosen Bulbul voice (paid per character).
+
+## D-26 (2026-12): Public name in the README and documents
+The README and documents call the project **GramSetu Complaint Portal** (conversational UI). The application's own screens still say "GramSetu" (a front-end change needs the owner's approval). The live demo link is shown at the top of the README, and the demo logins are listed there because the demo holds fake data only.

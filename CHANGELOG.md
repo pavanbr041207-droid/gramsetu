@@ -70,3 +70,12 @@ FastAPI + Next.js complaint portal with mock speech recognition, keyword rules, 
 ## Front-end merge
 * Merged GramSetu_Frontend_Final. tsc 0 errors, build OK, test:vad 9/9, lint 5 errors (front end, reported). 91 front-end API calls match backend routes; `scripts/contract_check.py`: 75 OK, 0 MISMATCH.
 * Fix: cancel now deletes the citizen's own cancel sentence too. New `THEME_CACHE_SECONDS`. 306 backend tests pass.
+
+## Lint fixes, free deployment and PostgreSQL fixes (2026-12) - PRs #1, #2, #3 on `main`
+* Front end: fixed the 5 `react-hooks` lint errors (`SLAProgressBar` reads the clock from state and ticks every minute; `VoiceComplaintFlow` updates `speakRef`, `speakSessionRef`, `listenRef` inside effects; `applySession` and `setHands` are `useCallback` with correct dependencies). `getThemePublic()` now revalidates (`cache: 'no-cache'`). `npm run lint`: 0 errors, 45 warnings.
+* Repository: `apps/api/venv312` (3,191 files) no longer tracked; `venv312/` ignored.
+* Deploy (free demo): `apps/api/Dockerfile` adds ffmpeg and honours `$PORT`; `apps/api/.dockerignore`; `render.yaml` (Render free, Singapore, health check `/api/v1/ready`); `docs/DEPLOY_FREE.md`; `DATABASE_URL` accepts `postgres://` and `postgresql://`, converts `sslmode` to `ssl` and drops `channel_binding`. New test `tests/test_deploy_database_url.py`.
+* PostgreSQL fix 1: every timestamp is stored as naive UTC through a `DateTime` type decorator in `models/entities.py`. PostgreSQL (asyncpg) rejected timezone-aware values for `TIMESTAMP WITHOUT TIME ZONE`; startup crashed while seeding `blocked_words`. SQLite behaviour is unchanged. New test `tests/test_postgres_compat.py`.
+* PostgreSQL fix 2: `/taluk/summary` no longer uses `DISTINCT` on a row with a JSON column (PostgreSQL cannot compare JSON); it selects ids first.
+* Verified on a real PostgreSQL 16: application start-up with migrations and demo seed, and the full contract check (75 OK, 0 mismatch, 2 skipped).
+* README.md rewritten: project name "GramSetu Complaint Portal", live demo link at the top, problem statement, eight screenshots of the live site in `docs/screenshots/` (browser frame cropped, demo data only), demo logins, features, architecture diagrams, run-locally and free-deploy steps, honest status. `AGENTS.md` updated (default branch `main`, free deployment, answer first, propose, wait for approval). Records updated (CURRENT_STATUS, TASKS, KNOWN_ISSUES, DECISIONS D-23 to D-26, TESTING, AI_AGENT_LOG).
