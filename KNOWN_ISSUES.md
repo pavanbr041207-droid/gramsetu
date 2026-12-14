@@ -59,3 +59,15 @@ Severity: P1 = loses or misrepresents citizen data / blocks the core flow; P2 = 
 | KI-29 | Language auto-detect, finish word, cancel-discard, camera, voice choice, IVR audio are written and tested with a fake speech service. Real Sarvam accuracy for Kannada/Hindi finish words is unmeasured: add words with `FINISH_WORDS_EXTRA` |
 | KI-30 | Outdoor silence detection (5 s of quiet with noise) lives in the front-end recorder; the backend only supplies the numbers (`capture-config`) |
 | KI-31 | Voice catalogue names depend on the Sarvam account; the preview shows Sarvam's own error if a name is not offered |
+
+## Free deployment and PostgreSQL (2026-12)
+| ID | Sev | Issue | Workaround | Fix planned |
+|---|---|---|---|---|
+| KI-32 | High for real use | Render free has no persistent disk: original audio files and photos (`private_audio`, `media_uploads`) are lost on restart, redeploy or sleep. Database rows (text, tickets, audio records) stay in Neon. | Demo only, fake data. | Paid Render disk, Oracle free VM, or object-storage provider (new code) |
+| KI-33 | Medium | Render free sleeps after 15 idle minutes; first request takes about 1 minute. The in-process SLA worker is not running while the service sleeps. | Open `/api/v1/ready` before a demo. | Paid instance |
+| KI-34 | Medium | The demo runs with `ENV=development` and demo data because `ENV=production` refuses demo users. Demo logins (`Password@123`) are public. | Fake data only; change passwords in the UI before sharing widely. | Production bootstrap of a first admin |
+| KI-35 | Medium | Backend tests run on SQLite only; two PostgreSQL-only bugs (timezone-aware timestamps, `DISTINCT` on JSON) were found only at deploy. The S-13c bundle had no `tests/helpers.py`; the older `helpers.py` on `main` has no `say`, so the S-06 to S-13 test files may not import from a clean checkout. | PostgreSQL run done manually once (contract check 75 OK). | PostgreSQL test run in CI; restore the full `tests/helpers.py` |
+| KI-36 | Low | Neon: the direct (non-pooled) connection string must be used; the pooled string was not tested with this driver. | Turn "Connection pooling" off when copying the string. | Test or document the pooled setup |
+| KI-37 | Medium | Sarvam credits are a one-time signup grant (docs say 100 rupees; other pages say 1,000), never expire, do not refill. When exhausted the API answers 402 and voice features fail. | Keep tests short; top up before an evaluation. | n/a |
+| KI-38 | Low | 45 lint warnings remain (unused variables, `<img>` instead of `next/image`). | None needed. | Clean up with approval |
+

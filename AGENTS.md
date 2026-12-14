@@ -30,3 +30,15 @@ Current: `IMPLEMENTED`, `VERIFIED`, `NOT TESTED`, `BLOCKED`, `KNOWN ISSUE` (`PLA
 * Secrets only in environment variables / local `.env` (git-ignored). Never print, log, commit or document a key. A key pasted in chat is compromised: tell the owner to rotate it.
 * Scan before packaging (`git grep` for key patterns; check the zip). Exclude `.env`, databases, `node_modules`, virtual environments, `private_audio/`, `media_uploads/`.
 * No fake functionality, placeholder buttons or invented data. Be explicit about what could not be verified here (no real browser, no provider keys, no real recordings).
+
+## Working with the owner (mandatory, added 2026-12)
+* **Answer the question that was asked first.** A yes/no question gets a yes or a no, then a short explanation. Do not start editing files because the answer reveals work to do.
+* **Propose, then wait.** Before changing or creating any file, state what will change and what will not, and wait for the owner's explicit approval. Approval covers only the proposed scope. This applies to documentation as much as to code.
+* Quote evidence, not hopes: say what was checked here and what the owner reported (the agent has no real browser, microphone or phone).
+
+## Branches and hosting (added 2026-12)
+* The GitHub default branch is **`main`** (older text above says `master`). Work on a `feature/...` branch and open a pull request; the owner merges.
+* Free demo deployment: front end on Vercel (root `apps/web`, `NEXT_PUBLIC_API_URL`), backend on Render free (Docker, `render.yaml`), database on Neon (use the **direct**, non-pooled connection string). Steps: `docs/DEPLOY_FREE.md`. Live: https://gramsetu-opal.vercel.app.
+* The free backend has no persistent disk (audio and photo files are lost on restart) and sleeps when idle (KI-32, KI-33). The demo runs with `ENV=development` and demo data (KI-34). Never put keys, connection strings or recovery codes in the repository or in chat.
+* The backend test suite uses SQLite. After changing models or queries, also run `scripts/contract_check.py` against a PostgreSQL database (see `TESTING.md`).
+* Public name in the README and documents: **GramSetu Complaint Portal**.

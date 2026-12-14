@@ -34,3 +34,12 @@
 | CIT-11 | CODE DONE: `GET /panchayat/hierarchy` (display is front end) |
 
 | S-13 | CODE DONE (backend): auto language, finish words, cancel-discard, camera, voice choice + preview, IVR audio in 3 languages, CR#1-#4. Front end and real-device checks outstanding |
+
+| FE-LINT | DONE: 5 front-end lint errors fixed (PR #1); lint 0 errors | | | DONE (2026-12) | Owner ran tsc, lint, build, test:vad on Mac: all pass |
+| DEP-01 | DONE (demo): free deployment on Vercel + Render + Neon; PostgreSQL fixes (PR #2, #3) | | FE-LINT | DONE (2026-12) | Live `/api/v1/health` healthy; owner browser test of the live site still to do |
+| DEP-02 | DONE (owner-reported): owner tested the live site in Chrome with different kinds of users; screenshots in `docs/screenshots/` | | DEP-01 | DONE (2026-12-14) | Owner browser test; not observed by the agent |
+| DOC-01 | DONE: professional `README.md` (live link at the top, problem statement, 8 screenshots, demo logins, architecture, run and deploy steps); `AGENTS.md` updated | | | DONE (2026-12-14) | Owner reviews on GitHub |
+| F6 | OPEN: show the server's reason when voice preview fails (503/502 `detail`) | | | OPEN | Owner browser test |
+| F7 | OPEN: recorder 5 s noise-adaptive silence stop and finish-word check (uses `capture-config`, `finish-check`) | KI-30 | | OPEN - needs owner approval to edit frozen `recorder.ts`, `vad.ts` | Owner browser and noise test |
+| DEP-03 | OPEN (only if real citizens will use it): persistent storage for audio and photos | KI-32 | DEP-01 | OPEN | Needs new storage code or a paid disk/VM |
+

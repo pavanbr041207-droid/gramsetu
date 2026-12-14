@@ -46,3 +46,7 @@ python ../../scripts/eval_asr.py --folder ~/gramsetu_samples --modes transcribe,
 ## Audio checks the owner can run (S-05.3)
 Detector logic (no microphone needed): `cd apps/web && npm run test:vad` (9 scenarios).
 Latest recordings and what Sarvam says about them: `cd apps/api && source venv312/bin/activate && python ../../scripts/diagnose_audio.py` (add `--no-sarvam` to only inspect the audio).
+
+## PostgreSQL check (2026-12)
+The backend tests use SQLite. To check PostgreSQL: start the API with `DATABASE_URL` pointing at a PostgreSQL database (Neon: the direct string, host without `-pooler`), then run `python scripts/contract_check.py` (expected: 75 OK, 0 MISMATCH, 2 SKIP). Also run `tests/test_deploy_database_url.py` and `tests/test_postgres_compat.py`.
+
